@@ -723,6 +723,7 @@ private fun TvRailRow(
     val emptyFocus = remember(rail.id) { FocusRequester() }
     val seeAll = remember(rail.id) { FocusRequester() }
     val selected = pick.coerceIn(0, (count - 1).coerceAtLeast(0))
+    val pinned = remember(rail.id) { intArrayOf(-1) }
     if (active && visible) {
         val target = if (count == 0) emptyFocus else requesters[selected]
         posterTarget.poster = target
@@ -730,7 +731,15 @@ private fun TvRailRow(
     }
     LaunchedEffect(active, rail.id, count, menuFocused, visible, hold) {
         if (!active || !visible || menuFocused || hold) return@LaunchedEffect
-        val requester = if (count == 0) emptyFocus else requesters[selected]
+        val index = if (pinned[0] >= 0) {
+            val saved = pinned[0].coerceIn(0, (count - 1).coerceAtLeast(0))
+            pinned[0] = -1
+            onPick(saved)
+            saved
+        } else {
+            selected
+        }
+        val requester = if (count == 0) emptyFocus else requesters[index]
         repeat(8) {
             val moved = runCatching { requester.requestFocus() }
             val value = moved.getOrNull()
@@ -844,7 +853,7 @@ private fun TvRailRow(
                             .focusRequester(requesters[index])
                             .onFocusChanged {
                                 focused = it.isFocused
-                                if (it.isFocused) onPick(index)
+                                if (it.isFocused && active && !hold && pinned[0] < 0) onPick(index)
                             }
                             .onPreviewKeyEvent { event ->
                                 if (!focused) return@onPreviewKeyEvent false
@@ -864,7 +873,10 @@ private fun TvRailRow(
                                         if (native.repeatCount > 0 || native.isLongPress) {
                                             return@onPreviewKeyEvent true
                                         }
-                                        if (active && !hold) onOpen(item)
+                                        if (active && !hold) {
+                                            pinned[0] = index
+                                            onOpen(item)
+                                        }
                                         true
                                     }
                                     else -> false
