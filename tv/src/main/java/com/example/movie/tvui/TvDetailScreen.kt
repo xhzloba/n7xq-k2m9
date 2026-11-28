@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -88,6 +90,8 @@ internal class DetailSpot {
     var section: Int = 0
     var index: Int = 0
 }
+
+private class DetailPin(var top: Boolean, var freeze: Boolean = false)
 
 private val CastPhoto = 128.dp
 private val PosterH = 200.dp
@@ -111,12 +115,41 @@ internal fun TvDetailColumn(
 ) {
     val container = LocalAppContainer.current
     val scroll = rememberScrollState()
-    var detail by remember(movie.id) { mutableStateOf<MovieDetail?>(null) }
-    LaunchedEffect(movie.id) {
-        if (spot.section == 0) scroll.scrollTo(0)
+    val scrollMarks = remember { HashMap<String, Int>() }
+    val pin = remember { DetailPin(spot.section == 0) }
+    val pinnedMovie = remember { arrayOf<String?>(null) }
+    val detailCache = remember { HashMap<String, MovieDetail>() }
+    SideEffect {
+        val previous = pinnedMovie[0]
+        if (previous == movie.id) return@SideEffect
+        if (previous != null) scrollMarks[previous] = scroll.value
+        pinnedMovie[0] = movie.id
+        pin.top = spot.section == 0
+        pin.freeze = spot.section != 0
     }
     LaunchedEffect(movie.id) {
+        if (spot.section == 0) {
+            pin.freeze = false
+            scroll.scrollTo(0)
+            return@LaunchedEffect
+        }
+        pin.freeze = true
+        val marked = scrollMarks[movie.id] ?: return@LaunchedEffect
+        for (attempt in 0 until 40) {
+            if (!pin.freeze) return@LaunchedEffect
+            val max = scroll.maxValue
+            if (max > 0) {
+                val target = marked.coerceAtMost(max)
+                if (scroll.value != target) scroll.scrollTo(target)
+                if (max >= marked && scroll.value == target) return@LaunchedEffect
+            }
+            delay(40)
+        }
+    }
+    var detail by remember(movie.id) { mutableStateOf(detailCache[movie.id]) }
+    LaunchedEffect(movie.id) {
         val loaded = container.getMovieDetail(movie.id).getOrNull() ?: return@LaunchedEffect
+        detailCache[movie.id] = loaded
         detail = loaded
         onLoaded(loaded)
     }
@@ -145,17 +178,15 @@ internal fun TvDetailColumn(
     }
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    var pinTop by remember(movie.id) { mutableStateOf(spot.section == 0) }
-    val edge = remember {
+    val keep = with(LocalDensity.current) { 48.dp.toPx() }
+    val edge = remember(keep) {
         object : BringIntoViewSpec {
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-                if (pinTop) return 0f
+                if (pin.top || pin.freeze) return 0f
                 val trailing = offset + size
-                return when {
-                    offset >= 0f && trailing <= containerSize -> 0f
-                    offset < 0f -> offset
-                    else -> trailing - containerSize
-                }
+                val floor = containerSize - keep
+                if (offset >= 0f && trailing <= floor) return 0f
+                return trailing - floor
             }
         }
     }
@@ -174,23 +205,46 @@ internal fun TvDetailColumn(
             5 -> sequels.isNotEmpty()
             else -> false
         }
-        if (rowReady) return@LaunchedEffect
+        if (rowReady) {
+            if (!pin.freeze) return@LaunchedEffect
+            val lead = when (place) {
+                2 -> castLead
+                4 -> similarLead
+                5 -> sequelLead
+                else -> return@LaunchedEffect
+            }
+            repeat(40) {
+                if (!pin.freeze) return@LaunchedEffect
+                if (runCatching { lead.requestFocus() }.getOrNull() == true) {
+                    section = place
+                    return@LaunchedEffect
+                }
+                delay(50)
+            }
+            return@LaunchedEffect
+        }
         if (detail == null && place != 0 && place != 1) return@LaunchedEffect
         val target = if (place == 1 && overview.isNotBlank()) overviewLead else watch
-        pinTop = target === watch
+        val wantTop = target === watch
+        pin.top = wantTop
+        var landed = false
         repeat(8) {
             if (menuFocused) return@LaunchedEffect
             val moved = runCatching { target.requestFocus() }
-            if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
+            if (moved.isSuccess && moved.getOrNull() != false) {
+                landed = true
+                return@LaunchedEffect
+            }
             delay(40)
         }
+        if (!landed && wantTop) pin.top = false
     }
     var wasPlaying by remember(movie.id) { mutableStateOf(!live) }
     LaunchedEffect(live) {
         val back = live && wasPlaying
         wasPlaying = !live
         if (!back) return@LaunchedEffect
-        pinTop = true
+        pin.top = true
         section = 0
         scroll.scrollTo(0)
         repeat(8) {
@@ -245,12 +299,20 @@ internal fun TvDetailColumn(
                 val index = stops.indexOfFirst { it.first == section }.let { if (it < 0) 0 else it }
                 val step = if (event.key == Key.DirectionDown) 1 else -1
                 val next = stops.getOrNull(index + step) ?: return@onPreviewKeyEvent true
-                pinTop = next.first == 0
-                val moved = runCatching { next.second.requestFocus() }
-                if (moved.isSuccess && moved.getOrNull() != false) {
-                    section = next.first
-                    if (next.first == 0) scope.launch { scroll.animateScrollTo(0) }
+                pin.freeze = false
+                if (next.first == 0 || (next.first == 1 && step < 0)) {
+                    pin.top = true
+                    val lead = if (next.first == 0) watch else overviewLead
+                    scope.launch {
+                        scroll.animateScrollTo(0)
+                        val landed = runCatching { lead.requestFocus() }.getOrNull() == true
+                        if (landed) section = next.first else pin.top = false
+                    }
+                    return@onPreviewKeyEvent true
                 }
+                pin.top = false
+                val moved = runCatching { next.second.requestFocus() }
+                if (moved.isSuccess && moved.getOrNull() != false) section = next.first
                 true
             }
             .verticalScroll(scroll)
@@ -269,12 +331,11 @@ internal fun TvDetailColumn(
                     true
                 }
                 .onFocusChanged {
-                    if (it.isFocused) {
-                        section = 0
-                        spot.section = 0
-                        pinTop = true
-                        scope.launch { scroll.animateScrollTo(0) }
-                    }
+                    if (!it.isFocused || pin.freeze) return@onFocusChanged
+                    section = 0
+                    spot.section = 0
+                    pin.top = true
+                    scope.launch { scroll.animateScrollTo(0) }
                 }
                 .focusProperties {
                     canFocus = live
@@ -644,11 +705,11 @@ private fun TvDetailRail(
     LazyRow(
         state = listState,
         horizontalArrangement = Arrangement.spacedBy(18.dp),
-        contentPadding = PaddingValues(start = TvRailInset, end = 48.dp, top = 8.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(start = TvRailInset, end = 48.dp, top = 8.dp, bottom = 20.dp),
         userScrollEnabled = false,
         modifier = Modifier
             .fillMaxWidth()
-            .height(PosterH + 48.dp + 16.dp)
+            .height(PosterH + 48.dp + 36.dp)
             .onFocusChanged { rowFocused = it.hasFocus },
     ) {
         itemsIndexed(movies, key = { index, item -> "${item.id}#$index" }) { index, item ->
@@ -834,7 +895,7 @@ private fun TvOverviewPlate(text: String, onClose: () -> Unit) {
     ) {
         Column(
             Modifier
-                .width(420.dp)
+                .width(272.dp)
                 .fillMaxHeight()
                 .focusRequester(focus)
                 .onPreviewKeyEvent { event ->

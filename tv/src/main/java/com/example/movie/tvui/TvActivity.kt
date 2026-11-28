@@ -297,7 +297,7 @@ private fun TvShell(model: TvHomeViewModel) {
                     .zIndex(3f),
             )
         }
-        if (!watching) TvSideMenu(
+        TvSideMenu(
             current = place,
             compact = browsing && !menuFocused,
             reach = reach,

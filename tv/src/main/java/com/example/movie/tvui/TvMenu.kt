@@ -192,7 +192,10 @@ internal fun TvSideMenu(
     }
     var originY by remember { mutableFloatStateOf(0f) }
     var catalogY by remember { mutableFloatStateOf(0f) }
+    val seenReach = remember { intArrayOf(reach) }
     LaunchedEffect(reach) {
+        if (reach == seenReach[0]) return@LaunchedEffect
+        seenReach[0] = reach
         if (reach == 0) return@LaunchedEffect
         closing = false
         open = true
