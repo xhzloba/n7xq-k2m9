@@ -66,6 +66,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -1103,6 +1104,7 @@ private fun TopBar(
         Box(
             Modifier
                 .size(48.dp)
+                .clip(CircleShape)
                 .playerTarget(backFocus)
                 .padLit(backLit)
                 .clickable(
@@ -1257,7 +1259,6 @@ private fun GlassCircle(
 ) {
     Box(
         modifier
-            .padLit(lit)
             .clip(CircleShape)
             .hazeEffect(
                 state = haze,
@@ -1268,7 +1269,8 @@ private fun GlassCircle(
                     noiseFactor = 0.16f,
                 ),
             )
-            .border(0.6.dp, Color.White.copy(alpha = 0.42f), CircleShape)
+            .background(if (lit) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+            .border(0.6.dp, Color.White.copy(alpha = if (lit) 0.9f else 0.42f), CircleShape)
             .playerTarget(focus)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1292,6 +1294,7 @@ private fun BareControl(
 ) {
     Box(
         modifier
+            .clip(CircleShape)
             .playerTarget(focus)
             .padLit(lit)
             .clickable(
@@ -1430,8 +1433,9 @@ private fun Action(
     Row(
         modifier = Modifier
             .widthIn(max = 148.dp)
+            .clip(RoundedCornerShape(12.dp))
             .playerTarget(focus)
-            .padLit(lit)
+            .padLit(lit, RoundedCornerShape(12.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1524,11 +1528,8 @@ private enum class Pad {
 private fun Modifier.playerTarget(focus: FocusRequester?): Modifier =
     if (focus == null) this else this.focusRequester(focus)
 
-private fun Modifier.padLit(on: Boolean): Modifier = border(
-    width = if (on) 3.dp else 0.dp,
-    color = if (on) Color(0xFF3DDCFF) else Color.Transparent,
-    shape = RoundedCornerShape(14.dp),
-)
+private fun Modifier.padLit(on: Boolean, shape: Shape = CircleShape): Modifier =
+    background(if (on) Color.White.copy(alpha = 0.16f) else Color.Transparent, shape)
 
 @Composable
 private fun PlayerGlyph(
@@ -1541,6 +1542,7 @@ private fun PlayerGlyph(
 ) {
     Box(
         modifier
+            .clip(CircleShape)
             .playerTarget(focus)
             .padLit(lit)
             .clickable(
