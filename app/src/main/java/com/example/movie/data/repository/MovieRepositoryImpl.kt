@@ -55,7 +55,10 @@ internal class MovieRepositoryImpl(
         page: Int,
         limit: Int?,
         background: Boolean,
-    ): Result<List<Movie>> = getMoviePage(query, page, limit, background).map { it.movies }
+    ): Result<List<Movie>> = getMoviePage(query, page, limit, background).map { pageResult ->
+        val cap = limit ?: if (query.uhd || query.dolbyVision || query.hdr) 15 else null
+        if (cap != null) pageResult.movies.take(cap) else pageResult.movies
+    }
 
     override suspend fun getMoviePage(
         query: CatalogQuery,
@@ -74,15 +77,14 @@ internal class MovieRepositoryImpl(
             genre = query.genre?.takeIf { it.isNotBlank() },
             country = query.country?.takeIf { it.isNotBlank() },
         )
-        val cap = limit ?: if (query.uhd || query.dolbyVision || query.hdr) 15 else null
         val movies = response
             .requireChannels()
             .map { it.toDomain() }
             .filter { it.id.isNotBlank() && it.title.isNotBlank() }
-            .let { list -> if (cap != null) list.take(cap) else list }
+            .let { list -> if (limit != null) list.take(limit) else list }
         MoviePage(
             movies = movies,
-            hasMore = cap == null && !response.page?.next.isNullOrBlank(),
+            hasMore = !response.page?.next.isNullOrBlank(),
         )
     }
 

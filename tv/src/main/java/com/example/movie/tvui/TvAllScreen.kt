@@ -60,6 +60,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,6 +70,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.example.movie.R
 import com.example.movie.presentation.home.ShelfOverlapSkips
 import com.example.movie.presentation.home.ShelfPages
@@ -94,7 +97,7 @@ private val ShelfWash = PosterWash(
     bottomRight = Color.White.copy(alpha = 0.02f),
     bottomLeft = Color.White.copy(alpha = 0.035f),
 )
-private const val LoadAhead = 8
+private const val LoadAhead = 36
 private const val TitleLead = 1
 private val TitleTop = 36.dp
 private val TitleBlock = 28.dp
@@ -166,6 +169,15 @@ internal fun TvAllPage(
         repeat(movies.size - requesters.size) { requesters += FocusRequester() }
     }
 
+    val context = LocalContext.current
+    LaunchedEffect(movies.size) {
+        val tail = movies.takeLast(LoadAhead)
+        val loader = context.imageLoader
+        for (movie in tail) {
+            val url = movie.posterUrl?.takeIf { it.isNotBlank() } ?: continue
+            loader.enqueue(ImageRequest.Builder(context).data(url).build())
+        }
+    }
     var seenLast by remember { mutableIntStateOf(Int.MIN_VALUE) }
     LaunchedEffect(grid, movies.size, model.loading, model.end) {
         if (model.loading || model.end) return@LaunchedEffect
