@@ -26,6 +26,8 @@ val DefaultLibraryOrder: List<String> = listOf(
 data class UserSettings(
     val extractPlex: Boolean = true,
     val plexBackdrop: Boolean = true,
+    /** UltraBlur полного списка TV с постера в фокусе. По умолчанию выключен. */
+    val tvAllUltraBlur: Boolean = false,
     /** Кнопка правки углов у Chromecast. Свои цвета остаются, даже когда выключено. */
     val plexEdit: Boolean = false,
     /** UltraBlur на главной с обложки слайдера. По дефолту вкл (полки скрыты — только слайдер). */
@@ -257,6 +259,8 @@ interface UserSettingsRepository {
     fun setExtractPlex(enabled: Boolean)
 
     fun setPlexBackdrop(enabled: Boolean)
+
+    fun setTvAllUltraBlur(enabled: Boolean)
 
     fun setPlexEdit(enabled: Boolean)
 

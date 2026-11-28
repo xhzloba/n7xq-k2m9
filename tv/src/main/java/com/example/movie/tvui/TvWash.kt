@@ -34,11 +34,18 @@ internal class TvBackdrop {
     )
 }
 
-internal class TvWashMotion {
-    val topLeft = Animatable(Color(0xFF101014))
-    val topRight = Animatable(Color(0xFF101014))
-    val bottomRight = Animatable(Color(0xFF101014))
-    val bottomLeft = Animatable(Color(0xFF101014))
+internal class TvWashMotion(
+    start: PosterWash = PosterWash(
+        topLeft = Color(0xFF101014),
+        topRight = Color(0xFF101014),
+        bottomRight = Color(0xFF101014),
+        bottomLeft = Color(0xFF101014),
+    ),
+) {
+    val topLeft = Animatable(start.topLeft)
+    val topRight = Animatable(start.topRight)
+    val bottomRight = Animatable(start.bottomRight)
+    val bottomLeft = Animatable(start.bottomLeft)
 
     @Composable
     fun current(): PosterWash = PosterWash(

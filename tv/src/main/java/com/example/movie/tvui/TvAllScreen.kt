@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -80,6 +81,7 @@ import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.Movie
 import com.example.movie.presentation.detail.drawPlexWash
 import com.example.movie.presentation.palette.PosterWash
+import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.ui.theme.CinemaMuted
 import com.example.movie.ui.theme.PosterShape
@@ -170,6 +172,19 @@ internal fun TvAllPage(
     }
 
     val context = LocalContext.current
+    val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
+    val blur = settings.tvAllUltraBlur
+    val motion = remember { TvWashMotion(ShelfWash) }
+    val wash = if (blur) motion.current() else ShelfWash
+    val washes = remember { HashMap<String, PosterWash>() }
+    LaunchedEffect(blur, posterTarget, movies.getOrNull(posterTarget)?.posterUrl) {
+        if (!blur) return@LaunchedEffect
+        val item = movies.getOrNull(posterTarget) ?: return@LaunchedEffect
+        val url = item.posterUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val next = washes[url] ?: item.extractTvWash(context, fromBackdrop = false)?.also { washes[url] = it }
+            ?: return@LaunchedEffect
+        motion.glide(next)
+    }
     LaunchedEffect(movies.size) {
         val tail = movies.takeLast(LoadAhead)
         val loader = context.imageLoader
@@ -218,7 +233,7 @@ internal fun TvAllPage(
         verticalArrangement = Arrangement.spacedBy(GridGap),
         modifier = modifier
             .fillMaxSize()
-            .drawBehind { drawPlexWash(ShelfWash, 1f, intensity = 0.7f) }
+            .drawBehind { drawPlexWash(wash, 1f, intensity = if (blur) 1f else 0.7f) }
             .onPreviewKeyEvent { event ->
                 if (event.key != Key.Back && event.key != Key.Escape) return@onPreviewKeyEvent false
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true

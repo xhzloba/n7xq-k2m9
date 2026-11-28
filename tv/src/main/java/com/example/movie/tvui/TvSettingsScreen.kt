@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,8 +57,12 @@ internal fun TvSettingsScreen(
 ) {
     val repository = LocalUserSettings.current
     val settings by repository.settings.collectAsStateWithLifecycle()
-    val rowFocus = remember { FocusRequester() }
-    SideEffect { posterTarget.requester = rowFocus }
+    val plexFocus = remember { FocusRequester() }
+    val blurFocus = remember { FocusRequester() }
+    var focusedRow by remember { mutableIntStateOf(0) }
+    SideEffect {
+        posterTarget.requester = if (focusedRow == 0) plexFocus else blurFocus
+    }
     Column(
         modifier
             .fillMaxSize()
@@ -70,22 +75,41 @@ internal fun TvSettingsScreen(
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(22.dp))
-        TvPlexFrameRow(
+        TvToggleRow(
+            title = stringResource(R.string.settings_plex_backdrop),
+            hint = stringResource(R.string.settings_plex_backdrop_hint),
             checked = settings.plexBackdrop,
             onChecked = repository::setPlexBackdrop,
-            menuFocus = menuFocus,
-            rowFocus = rowFocus,
+            rowFocus = plexFocus,
+            above = FocusRequester.Cancel,
+            below = blurFocus,
+            onFocused = { focusedRow = 0 },
+            onReachMenu = onReachMenu,
+        )
+        TvToggleRow(
+            title = stringResource(R.string.settings_tv_all_ultrablur),
+            hint = stringResource(R.string.settings_tv_all_ultrablur_hint),
+            checked = settings.tvAllUltraBlur,
+            onChecked = repository::setTvAllUltraBlur,
+            rowFocus = blurFocus,
+            above = plexFocus,
+            below = FocusRequester.Cancel,
+            onFocused = { focusedRow = 1 },
             onReachMenu = onReachMenu,
         )
     }
 }
 
 @Composable
-private fun TvPlexFrameRow(
+private fun TvToggleRow(
+    title: String,
+    hint: String,
     checked: Boolean,
     onChecked: (Boolean) -> Unit,
-    menuFocus: FocusRequester,
     rowFocus: FocusRequester,
+    above: FocusRequester,
+    below: FocusRequester,
+    onFocused: () -> Unit,
     onReachMenu: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -94,7 +118,10 @@ private fun TvPlexFrameRow(
             .widthIn(max = 640.dp)
             .fillMaxWidth()
             .focusRequester(rowFocus)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
             .onPreviewKeyEvent { event ->
                 if (!focused || event.type != KeyEventType.KeyDown || event.key != Key.DirectionLeft) {
                     return@onPreviewKeyEvent false
@@ -106,8 +133,8 @@ private fun TvPlexFrameRow(
             }
             .focusProperties {
                 left = FocusRequester.Cancel
-                up = FocusRequester.Cancel
-                down = FocusRequester.Cancel
+                up = above
+                down = below
                 right = FocusRequester.Cancel
             }
             .clip(RoundedCornerShape(12.dp))
@@ -126,7 +153,7 @@ private fun TvPlexFrameRow(
                 .padding(end = 16.dp),
         ) {
             Text(
-                text = stringResource(R.string.settings_plex_backdrop),
+                text = title,
                 color = Color.White,
                 fontWeight = FontWeight.Medium,
                 fontSize = 16.sp,
@@ -134,7 +161,7 @@ private fun TvPlexFrameRow(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = stringResource(R.string.settings_plex_backdrop_hint),
+                text = hint,
                 color = Color.White.copy(alpha = 0.62f),
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
