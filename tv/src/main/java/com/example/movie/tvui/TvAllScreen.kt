@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -79,6 +80,7 @@ import com.example.movie.presentation.palette.PosterWash
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.ui.theme.CinemaMuted
 import com.example.movie.ui.theme.PosterShape
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -94,6 +96,11 @@ private val ShelfWash = PosterWash(
 )
 private const val LoadAhead = 8
 private const val TitleLead = 1
+private val TitleTop = 36.dp
+private val TitleBlock = 28.dp
+private val TitleSpacer = 2.dp
+private val GridGap = 4.dp
+private val RowGap = 22.dp
 
 /**
  * Вверх и вниз — одна пружина до стабильной точки.
@@ -103,20 +110,28 @@ private const val TitleLead = 1
  */
 private class FlushEdge : BringIntoViewSpec {
     var anchor = 0f
+    var row = -1
+    private var held = -1
 
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        // Сосед в том же ряду имеет тот же верх, но новый фокус снова
+        // просит доскролл и список прыгает на несколько dp.
+        if (row == held) return 0f
         val delta = if (anchor > 0f) {
             offset - anchor
         } else {
+            // Вверх и вниз сажают постер в одну точку: предыдущий ряд
+            // обрезан сверху, следующий снизу. Раньше вверх прижимал верх постера к краю.
             val trailing = offset + size
-            val floor = containerSize - containerSize * 0.24f
-            when {
-                offset < -2f -> offset
-                trailing > floor -> trailing - floor
-                else -> 0f
-            }
+            val floor = containerSize - containerSize * 0.36f
+            trailing - floor
         }
-        return if (kotlin.math.abs(delta) < 2f) 0f else delta
+        return if (kotlin.math.abs(delta) < 2f) {
+            held = row
+            0f
+        } else {
+            delta
+        }
     }
 }
 
@@ -140,14 +155,17 @@ internal fun TvAllPage(
     )
     val movies = model.movies
     val grid = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val step = remember { arrayOfNulls<Job>(1) }
     val edge = remember { FlushEdge() }
-    val titleLead = with(LocalDensity.current) { 74.dp.toPx() }
+    val titleLead = with(LocalDensity.current) {
+        (TitleTop + TitleBlock + TitleSpacer + GridGap).toPx()
+    }
     val requesters = remember(rail.id) { mutableStateListOf<FocusRequester>() }
     if (requesters.size < movies.size) {
         repeat(movies.size - requesters.size) { requesters += FocusRequester() }
     }
 
-    var focusedIndex by remember { mutableIntStateOf(0) }
     var seenLast by remember { mutableIntStateOf(Int.MIN_VALUE) }
     LaunchedEffect(grid, movies.size, model.loading, model.end) {
         if (model.loading || model.end) return@LaunchedEffect
@@ -162,6 +180,7 @@ internal fun TvAllPage(
     LaunchedEffect(movies.isNotEmpty(), menuFocused) {
         if (menuFocused || movies.isEmpty()) return@LaunchedEffect
         edge.anchor = titleLead
+        edge.row = 0
         repeat(24) {
             val target = requesters.getOrNull(0)
             if (target != null && runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
@@ -184,20 +203,11 @@ internal fun TvAllPage(
         state = grid,
         contentPadding = PaddingValues(start = TvRailInset, end = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(26.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(GridGap),
         modifier = modifier
             .fillMaxSize()
             .drawBehind { drawPlexWash(ShelfWash, 1f, intensity = 0.7f) }
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    when (event.key) {
-                        Key.DirectionUp -> if (focusedIndex in GridColumns until GridColumns * 2) {
-                            edge.anchor = titleLead
-                        }
-                        Key.DirectionDown -> if (focusedIndex < GridColumns) edge.anchor = 0f
-                        else -> Unit
-                    }
-                }
                 if (event.key != Key.Back && event.key != Key.Escape) return@onPreviewKeyEvent false
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                 onClose()
@@ -205,7 +215,7 @@ internal fun TvAllPage(
             },
     ) {
         item(key = "title", span = { GridItemSpan(GridColumns) }) {
-            Column(Modifier.padding(top = 40.dp)) {
+            Column(Modifier.padding(top = TitleTop)) {
                 Text(
                     text = stringResource(rail.titleRes),
                     color = Color.White,
@@ -213,28 +223,43 @@ internal fun TvAllPage(
                     lineHeight = 22.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    modifier = Modifier.height(28.dp),
+                    modifier = Modifier.height(TitleBlock),
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(TitleSpacer))
             }
         }
         itemsIndexed(movies, key = { _, movie -> movie.id }) { index, movie ->
                 val column = index % GridColumns
                 val row = index / GridColumns
-                val lastRow = movies.lastIndex / GridColumns
                 TvAllCell(
                     movie = movie,
-                    topInset = if (row == 0) 0.dp else 18.dp,
                     focus = requesters[index],
                     allow = !menuFocused,
+                    topInset = if (row > 0) RowGap - GridGap else 0.dp,
                     edgeLeft = column == 0,
                     edgeRight = column == GridColumns - 1 || index == movies.lastIndex,
-                    edgeUp = row == 0,
-                    edgeDown = row == lastRow || index + GridColumns > movies.lastIndex,
                     onOpen = { onOpen(movie) },
+                    onVertical = { delta ->
+                        val target = index + delta
+                        if (target in movies.indices) {
+                            edge.anchor = if (target < GridColumns) titleLead else 0f
+                            edge.row = target / GridColumns
+                            val req = requesters[target]
+                            step[0]?.cancel()
+                            step[0] = scope.launch {
+                                if (req.requestFocus()) return@launch
+                                val item = if (target < GridColumns) 0 else target + TitleLead
+                                grid.animateScrollToItem(item)
+                                repeat(8) {
+                                    if (req.requestFocus()) return@launch
+                                    delay(32)
+                                }
+                            }
+                        }
+                    },
                     onFocus = {
-                        focusedIndex = index
                         edge.anchor = if (index < GridColumns) titleLead else 0f
+                        edge.row = index / GridColumns
                         onPosterTarget(index)
                     },
                     onLeftEdge = {
@@ -250,16 +275,15 @@ internal fun TvAllPage(
 @Composable
 private fun TvAllCell(
     movie: Movie,
-    topInset: Dp,
     focus: FocusRequester,
     allow: Boolean,
+    topInset: Dp,
     edgeLeft: Boolean,
     edgeRight: Boolean,
-    edgeUp: Boolean,
-    edgeDown: Boolean,
     onOpen: () -> Unit,
     onFocus: () -> Unit,
     onLeftEdge: () -> Unit,
+    onVertical: (Int) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
@@ -296,6 +320,16 @@ private fun TvAllCell(
                             onLeftEdge()
                             true
                         }
+                        Key.DirectionUp -> {
+                            if (!down || native.isLongPress) return@onPreviewKeyEvent true
+                            onVertical(-GridColumns)
+                            true
+                        }
+                        Key.DirectionDown -> {
+                            if (!down || native.isLongPress) return@onPreviewKeyEvent true
+                            onVertical(GridColumns)
+                            true
+                        }
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                             if (!down || native.repeatCount > 0 || native.isLongPress) {
                                 return@onPreviewKeyEvent true
@@ -310,8 +344,8 @@ private fun TvAllCell(
                     canFocus = allow
                     if (edgeLeft) left = FocusRequester.Cancel
                     if (edgeRight) right = FocusRequester.Cancel
-                    if (edgeUp) up = FocusRequester.Cancel
-                    if (edgeDown) down = FocusRequester.Cancel
+                    up = FocusRequester.Cancel
+                    down = FocusRequester.Cancel
                 }
                 .focusable()
                 .border(
