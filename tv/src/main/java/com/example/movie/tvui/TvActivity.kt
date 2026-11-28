@@ -1,8 +1,13 @@
 package com.example.movie.tvui
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import com.example.movie.domain.model.Movie
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,6 +39,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,6 +53,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.movie.MovieApplication
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.presentation.settings.LocalUserSettings
+import com.example.movie.presentation.tv.LocalPlayerTurn
+import com.example.movie.presentation.tv.LocalTelevision
+import com.example.movie.presentation.tv.TelevisionProvider
 import com.example.movie.ui.theme.MovieTheme
 import kotlinx.coroutines.delay
 
@@ -57,6 +67,7 @@ internal class TvPosterTarget {
 class TvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -71,9 +82,16 @@ class TvActivity : ComponentActivity() {
                 LocalAppContainer provides container,
                 LocalUserSettings provides container.userSettings,
             ) {
-                MovieTheme {
-                    val model: TvHomeViewModel = viewModel(factory = TvHomeViewModel.factory(container))
-                    TvShell(model)
+                TelevisionProvider {
+                    CompositionLocalProvider(
+                        LocalTelevision provides true,
+                        LocalPlayerTurn provides false,
+                    ) {
+                    MovieTheme {
+                        val model: TvHomeViewModel = viewModel(factory = TvHomeViewModel.factory(container))
+                        TvShell(model)
+                    }
+                    }
                 }
             }
         }
@@ -101,8 +119,62 @@ private fun TvShell(model: TvHomeViewModel) {
     var reach by remember { mutableIntStateOf(0) }
     var shelf by remember { mutableStateOf<TvRail?>(null) }
     var shelfIndex by remember { mutableIntStateOf(0) }
+    var detailStack by remember { mutableStateOf(listOf<Movie>()) }
+    val detailSpots = remember { HashMap<String, DetailSpot>() }
+    val detailMovie = detailStack.lastOrNull()
+    var watching by remember { mutableStateOf(false) }
     val backdrop = remember { TvBackdrop() }
     val kind = place.kind
+    val context = LocalContext.current
+    val exitHint = stringResource(com.example.movie.R.string.exit_press_again)
+    val backGuard = remember { longArrayOf(0L) }
+    val exitArmed = remember { longArrayOf(0L) }
+    val showDetail: (Movie) -> Unit = { movie ->
+        detailSpots.remove(movie.id)
+        detailStack = listOf(movie)
+    }
+    val pushDetail: (Movie) -> Unit = { movie ->
+        if (detailStack.lastOrNull()?.id != movie.id) detailStack = detailStack + movie
+    }
+    val closeDetail = {
+        backGuard[0] = SystemClock.elapsedRealtime()
+        if (detailStack.size > 1) {
+            detailStack = detailStack.dropLast(1)
+        } else {
+            detailStack = emptyList()
+            returning++
+        }
+        Unit
+    }
+    val closeShelf = {
+        backGuard[0] = SystemClock.elapsedRealtime()
+        shelf = null
+        detailStack = emptyList()
+        returning++
+        Unit
+    }
+    BackHandler {
+        if (watching) return@BackHandler
+        val now = SystemClock.elapsedRealtime()
+        if (now - backGuard[0] < 400L) return@BackHandler
+        backGuard[0] = now
+        when {
+            menuFocused -> Unit
+            detailMovie != null -> closeDetail()
+            shelf != null -> closeShelf()
+            now - exitArmed[0] < 2_000L -> {
+                var host: android.content.Context = context
+                while (host is android.content.ContextWrapper && host !is Activity) {
+                    host = host.baseContext
+                }
+                (host as? Activity)?.finish()
+            }
+            else -> {
+                exitArmed[0] = now
+                Toast.makeText(context, exitHint, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     LaunchedEffect(kind) {
         if (kind != null) catalogModel.show(kind)
     }
@@ -149,7 +221,8 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelfIndex = 0
                 shelf = it
             },
-            hold = shelf != null,
+            onOpenMovie = showDetail,
+            hold = shelf != null || detailMovie != null,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -172,7 +245,8 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelfIndex = 0
                 shelf = it
             },
-            hold = shelf != null,
+            onOpenMovie = showDetail,
+            hold = shelf != null || detailMovie != null,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -213,24 +287,24 @@ private fun TvShell(model: TvHomeViewModel) {
                 returning = returning,
                 posterTarget = shelfIndex,
                 onPosterTarget = { shelfIndex = it },
-                onOpen = {},
+                onOpen = showDetail,
                 onReachMenu = { reach++ },
-                onClose = {
-                    shelf = null
-                    returning++
-                },
+                onClose = closeShelf,
+                backGuard = backGuard,
+                hold = detailMovie != null,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(3f),
             )
         }
-        TvSideMenu(
+        if (!watching) TvSideMenu(
             current = place,
             compact = browsing && !menuFocused,
             reach = reach,
             focus = menuFocus,
             onOpen = { next ->
                 shelf = null
+                detailStack = emptyList()
                 if (next != place) {
                     if (next.kind != null && next.kind != kind) catalogReset++
                     place = next
@@ -244,6 +318,24 @@ private fun TvShell(model: TvHomeViewModel) {
                 .align(Alignment.CenterStart)
                 .zIndex(4f),
         )
+        detailMovie?.let { movie ->
+            TvDetailPage(
+                movie = movie,
+                visible = true,
+                menuFocused = menuFocused,
+                onReachMenu = { reach++ },
+                seedWash = shelf == null,
+                backdrop = backdrop,
+                onWatching = { watching = it },
+                onClose = closeDetail,
+                onOpenMovie = pushDetail,
+                spot = detailSpots.getOrPut(movie.id) { DetailSpot() },
+                backGuard = backGuard,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(if (watching) 6f else 3.5f),
+            )
+        }
     }
 }
 

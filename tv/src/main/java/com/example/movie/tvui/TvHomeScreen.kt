@@ -41,10 +41,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -54,6 +57,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,7 +96,9 @@ import coil.compose.AsyncImage
 import com.example.movie.R
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.Movie
+import com.example.movie.presentation.detail.WatchPlayer
 import com.example.movie.presentation.detail.drawPlexWash
+import com.example.movie.presentation.detail.resumeWatchUrl
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.ui.theme.PosterShape
@@ -107,7 +113,7 @@ private val LogoMaxWidth = 280.dp
 private val RowGap = 14.dp
 
 /** Фокус сам ленту не тянет. Место активного постера задаёт тот же scroll, что и при листании. */
-private object StillPoster : BringIntoViewSpec {
+internal object StillPoster : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
 }
 private val MetaInk = Color.White.copy(alpha = 0.92f)
@@ -127,6 +133,7 @@ internal fun TvHomeScreen(
     onReachMenu: () -> Unit,
     onRetry: () -> Unit,
     onSeeAll: (TvRail) -> Unit,
+    onOpenMovie: (Movie) -> Unit = {},
     hold: Boolean = false,
     backdrop: TvBackdrop,
     modifier: Modifier = Modifier,
@@ -151,9 +158,19 @@ internal fun TvHomeScreen(
     var held by remember { mutableStateOf<Movie?>(null) }
     if (movie != null && movie != held) held = movie
     SideEffect {
-        if (visible) onBrowsing(pick > 0 && activeRail?.movies?.isNotEmpty() == true)
+        if (visible && !hold) onBrowsing(pick > 0 && activeRail?.movies?.isNotEmpty() == true)
     }
     val shown = movie ?: held
+    val neighbors = listOfNotNull(
+        activeRail?.movies?.getOrNull(pick + 1),
+        activeRail?.movies?.getOrNull(pick - 1),
+    )
+    val heroFacts = remember { mutableStateMapOf<String, HeroFacts>() }
+    TvHeroPrefetch(
+        movie = shown,
+        neighbors = neighbors,
+        facts = heroFacts,
+    )
 
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val fromFrame = settings.plexBackdrop
@@ -201,7 +218,7 @@ internal fun TvHomeScreen(
             .fillMaxSize()
             .graphicsLayer { alpha = if (visible) 1f else 0f }
             .onPreviewKeyEvent { event ->
-                if (!visible) return@onPreviewKeyEvent false
+                if (!visible || hold) return@onPreviewKeyEvent false
                 val native = event.nativeKeyEvent
                 if (event.type != KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
@@ -258,11 +275,8 @@ internal fun TvHomeScreen(
         val textW = (maxWidth * 0.50f - TvRailInset).coerceIn(240.dp, 560.dp)
         TvHeroMeta(
             movie = shown,
-            neighbors = listOfNotNull(
-                activeRail?.movies?.getOrNull(pick + 1),
-                activeRail?.movies?.getOrNull(pick - 1),
-            ),
             width = textW,
+            facts = heroFacts,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = TvRailInset, top = 52.dp),
@@ -302,6 +316,7 @@ internal fun TvHomeScreen(
                         onReachMenu = onReachMenu,
                         onSeeAll = { onSeeAll(rail) },
                         hold = hold,
+                        onOpen = onOpenMovie,
                         onPick = { picks[rail.id] = it },
                         onRetry = onRetry,
                         modifier = Modifier
@@ -319,7 +334,7 @@ private class PosterWashCache(
     val wash: com.example.movie.presentation.palette.PosterWash,
 )
 
-private fun Modifier.cornerFade(): Modifier = graphicsLayer {
+internal fun Modifier.cornerFade(): Modifier = graphicsLayer {
     compositingStrategy = CompositingStrategy.Offscreen
 }.drawWithContent {
     drawContent()
@@ -379,26 +394,23 @@ private data class HeroFacts(
 )
 
 @Composable
-private fun TvHeroMeta(
+private fun TvHeroPrefetch(
     movie: Movie?,
     neighbors: List<Movie>,
-    width: Dp,
-    overviewLines: Int = 2,
-    modifier: Modifier = Modifier,
+    facts: MutableMap<String, HeroFacts>,
 ) {
     val container = LocalAppContainer.current
-    val facts = remember { mutableStateMapOf<String, HeroFacts>() }
     val inflight = remember { mutableSetOf<String>() }
     LaunchedEffect(movie?.id, neighbors.firstOrNull()?.id, neighbors.getOrNull(1)?.id) {
-        val focused = movie
-        val queue = listOfNotNull(focused) + neighbors
+        val focused = movie ?: return@LaunchedEffect
+        val queue = listOf(focused) + neighbors
         queue.distinctBy { it.id }.forEach { item ->
             if (facts.containsKey(item.id) || !inflight.add(item.id)) return@forEach
             launch {
                 try {
                     val detail = container.getMovieDetail(
                         item.id,
-                        background = item.id != focused?.id,
+                        background = item.id != focused.id,
                     ).getOrNull()
                     facts[item.id] = HeroFacts(
                         runtime = detail?.runtimeMinutes,
@@ -411,28 +423,62 @@ private fun TvHeroMeta(
             }
         }
     }
+}
+
+@Composable
+private fun TvHeroMeta(
+    movie: Movie?,
+    width: Dp,
+    facts: Map<String, HeroFacts>,
+    overviewLines: Int = 2,
+    overviewMax: Int = overviewLines,
+    animate: Boolean = true,
+    showOverview: Boolean = true,
+    logoHeight: Dp = LogoHeight,
+    logoMax: Dp = LogoMaxWidth,
+    genreLimit: Int = 2,
+    tail: @Composable () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     Box(modifier.widthIn(max = width)) {
-        AnimatedContent(
-            targetState = movie,
-            contentKey = { it?.id },
-            contentAlignment = Alignment.TopStart,
-            transitionSpec = {
-                (fadeIn(tween(200)) togetherWith fadeOut(tween(140)))
-                    .using(SizeTransform(clip = false) { _, _ -> snap() })
-            },
-            label = "hero",
-        ) { item ->
-            if (item != null) {
-                TvHeroBody(item, width, facts[item.id], overviewLines)
-            } else {
-                TvHeroSkeleton(width, overviewLines)
+        if (!animate) {
+            if (movie != null) {
+                TvHeroBody(movie, width, facts[movie.id], overviewLines, overviewMax, showOverview, logoHeight, logoMax, genreLimit, tail)
+            }
+        } else {
+            AnimatedContent(
+                targetState = movie,
+                contentKey = { it?.id },
+                contentAlignment = Alignment.TopStart,
+                transitionSpec = {
+                    (fadeIn(tween(200)) togetherWith fadeOut(tween(140)))
+                        .using(SizeTransform(clip = false) { _, _ -> snap() })
+                },
+                label = "hero",
+            ) { item ->
+                if (item != null) {
+                    TvHeroBody(item, width, facts[item.id], overviewLines, overviewMax, showOverview, logoHeight, logoMax, genreLimit, tail)
+                } else {
+                    TvHeroSkeleton(width, overviewLines)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TvHeroBody(movie: Movie, width: Dp, facts: HeroFacts?, overviewLines: Int) {
+private fun TvHeroBody(
+    movie: Movie,
+    width: Dp,
+    facts: HeroFacts?,
+    overviewLines: Int,
+    overviewMax: Int,
+    showOverview: Boolean,
+    logoHeight: Dp,
+    logoMax: Dp,
+    genreLimit: Int,
+    tail: @Composable () -> Unit,
+) {
     val pulse = rememberInfiniteTransition(label = "hero-bone")
     val bone by pulse.animateFloat(
         initialValue = 0.08f,
@@ -447,7 +493,7 @@ private fun TvHeroBody(movie: Movie, width: Dp, facts: HeroFacts?, overviewLines
     var logoFailed by remember(movie.id, logo) { mutableStateOf(logo.isNullOrBlank()) }
     Column(Modifier.width(width)) {
         when {
-            logo.isNullOrBlank() && waiting -> Box(Modifier.height(LogoHeight)) {
+            logo.isNullOrBlank() && waiting -> Box(Modifier.height(logoHeight)) {
                 Bone(Modifier.width(200.dp).height(34.dp), bone)
             }
             logoFailed -> TvTitleFallback(movie.title)
@@ -455,6 +501,8 @@ private fun TvHeroBody(movie: Movie, width: Dp, facts: HeroFacts?, overviewLines
                 title = movie.title,
                 logoUrl = logo,
                 width = width,
+                height = logoHeight,
+                maxWidth = logoMax,
                 bone = bone,
                 onFailed = { logoFailed = true },
             )
@@ -495,7 +543,7 @@ private fun TvHeroBody(movie: Movie, width: Dp, facts: HeroFacts?, overviewLines
             }
             if (movie.genres.isNotBlank()) {
                 Text(
-                    text = movie.genres.twoGenres(),
+                    text = movie.genres.twoGenres(genreLimit),
                     color = MetaInk,
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
@@ -507,6 +555,8 @@ private fun TvHeroBody(movie: Movie, width: Dp, facts: HeroFacts?, overviewLines
                 Bone(Modifier.width(120.dp).height(12.dp), bone)
             }
         }
+        tail()
+        if (!showOverview) return@Column
         Spacer(Modifier.height(10.dp))
         if (overview.isBlank() && waiting) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -527,7 +577,7 @@ private fun TvHeroBody(movie: Movie, width: Dp, facts: HeroFacts?, overviewLines
                 lineHeight = 16.sp,
                 fontWeight = FontWeight.Normal,
                 minLines = overviewLines,
-                maxLines = overviewLines,
+                maxLines = overviewMax,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -600,14 +650,16 @@ private fun TvLogo(
     title: String,
     logoUrl: String?,
     width: Dp,
+    height: Dp,
+    maxWidth: Dp,
     bone: Float,
     onFailed: () -> Unit,
 ) {
     var ready by remember(logoUrl) { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .height(LogoHeight)
-            .widthIn(max = width.coerceAtMost(LogoMaxWidth))
+            .height(height)
+            .widthIn(max = width.coerceAtMost(maxWidth))
             .fillMaxWidth(),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -627,10 +679,10 @@ private fun TvLogo(
 }
 
 
-private fun String.twoGenres(): String = split(',', '·', '•', '/')
+private fun String.twoGenres(limit: Int = 2): String = split(',', '·', '•', '/')
     .map { it.trim() }
     .filter { it.isNotEmpty() }
-    .take(2)
+    .take(limit)
     .joinToString(", ")
 
 private fun Int.asRuntime(): String {
@@ -659,6 +711,7 @@ private fun TvRailRow(
     onReachMenu: () -> Unit,
     onSeeAll: () -> Unit,
     hold: Boolean = false,
+    onOpen: (Movie) -> Unit,
     onPick: (Int) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
@@ -675,7 +728,7 @@ private fun TvRailRow(
         posterTarget.poster = target
         posterTarget.requester = target
     }
-    LaunchedEffect(active, rail.id, count, menuFocused, visible) {
+    LaunchedEffect(active, rail.id, count, menuFocused, visible, hold) {
         if (!active || !visible || menuFocused || hold) return@LaunchedEffect
         val requester = if (count == 0) emptyFocus else requesters[selected]
         repeat(8) {
@@ -794,14 +847,28 @@ private fun TvRailRow(
                                 if (it.isFocused) onPick(index)
                             }
                             .onPreviewKeyEvent { event ->
-                                if (index != 0 || !focused) return@onPreviewKeyEvent false
-                                if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionLeft) {
-                                    return@onPreviewKeyEvent false
-                                }
+                                if (!focused) return@onPreviewKeyEvent false
                                 val native = event.nativeKeyEvent
-                                if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
-                                onReachMenu()
-                                true
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        if (index != 0) return@onPreviewKeyEvent false
+                                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                                        if (native.repeatCount > 0 || native.isLongPress) {
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        onReachMenu()
+                                        true
+                                    }
+                                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                                        if (native.repeatCount > 0 || native.isLongPress) {
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (active && !hold) onOpen(item)
+                                        true
+                                    }
+                                    else -> false
+                                }
                             }
                             .focusProperties {
                                 canFocus = visible && !hold && (active || focused)
@@ -814,7 +881,7 @@ private fun TvRailRow(
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,
-                                onClick = {},
+                                onClick = { if (active && !hold) onOpen(item) },
                             )
                             .border(
                                 width = 2.dp,
@@ -920,5 +987,150 @@ private fun TvSeeAll(
                 )
                 .padding(horizontal = 28.dp, vertical = 14.dp),
         )
+    }
+}
+
+@Composable
+internal fun TvDetailPage(
+    movie: Movie,
+    visible: Boolean,
+    menuFocused: Boolean,
+    onOpenMovie: (Movie) -> Unit,
+    onReachMenu: () -> Unit,
+    seedWash: Boolean,
+    backdrop: TvBackdrop,
+    onWatching: (Boolean) -> Unit = {},
+    onClose: () -> Unit,
+    backGuard: LongArray,
+    spot: DetailSpot,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val container = LocalAppContainer.current
+    val scope = rememberCoroutineScope()
+    val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
+    val fromFrame = settings.plexBackdrop
+    val motion = remember(movie.id) {
+        if (seedWash) TvWashMotion(backdrop.wash) else TvWashMotion()
+    }
+    val wash = motion.current()
+    var watchUrl by remember(movie.id) { mutableStateOf<String?>(null) }
+    var resolving by remember(movie.id) { mutableStateOf(false) }
+    val watching = resolving || watchUrl != null
+    LaunchedEffect(watching) { onWatching(watching) }
+    DisposableEffect(Unit) { onDispose { onWatching(false) } }
+    fun startWatch() {
+        if (resolving || watchUrl != null) return
+        scope.launch {
+            resolving = true
+            val franchise = container.loadFranchise(movie.id, movie.title, movie.year)
+            resolving = false
+            val id = franchise?.watchId ?: return@launch
+            watchUrl = resumeWatchUrl(id, null, null)
+        }
+    }
+    val facts = remember { mutableStateMapOf<String, HeroFacts>() }
+    LaunchedEffect(movie.id, movie.backdropUrl, movie.posterUrl, fromFrame) {
+        val next = movie.extractTvWash(context, fromFrame) ?: return@LaunchedEffect
+        motion.glide(next)
+    }
+    val frameUrl = movie.backdropUrl?.takeIf { it.isNotBlank() } ?: movie.posterUrl
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().drawBehind { drawPlexWash(wash, 1f) })
+        val backdropW = maxWidth * 0.62f
+        val backdropH = maxHeight * 0.72f
+        val textW = (maxWidth * 0.50f - TvRailInset).coerceIn(240.dp, 560.dp)
+        AnimatedContent(
+            targetState = frameUrl,
+            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+            contentAlignment = Alignment.TopEnd,
+            label = "detail-backdrop",
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .width(backdropW)
+                .height(backdropH),
+        ) { url ->
+            if (!url.isNullOrBlank()) {
+                AsyncImage(
+                    model = url,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.CenterEnd,
+                    modifier = Modifier.fillMaxSize().cornerFade(),
+                )
+            }
+        }
+        TvDetailColumn(
+            movie = movie,
+            width = textW,
+            visible = visible,
+            menuFocused = menuFocused,
+            onOpenMovie = onOpenMovie,
+            onReachMenu = onReachMenu,
+            onClose = onClose,
+            backGuard = backGuard,
+            spot = spot,
+            live = !watching,
+            onLoaded = { loaded ->
+                facts[movie.id] = HeroFacts(
+                    runtime = loaded.runtimeMinutes,
+                    logo = loaded.logoUrl?.takeIf { it.isNotBlank() } ?: movie.logoUrl,
+                    overview = loaded.overview.ifBlank { movie.overview },
+                )
+            },
+            header = { button, card ->
+                val imdb = card?.ratingImdb ?: movie.ratingImdb
+                val kp = card?.ratingKp ?: movie.ratingKp
+                TvHeroMeta(
+                    movie = movie,
+                    width = textW,
+                    facts = facts,
+                    animate = false,
+                    showOverview = false,
+                    logoHeight = LogoHeight,
+                    logoMax = LogoMaxWidth,
+                    genreLimit = 3,
+                    tail = {
+                        if (imdb != null || kp != null) {
+                            Spacer(Modifier.height(2.dp))
+                            TvScoreRow(imdb, kp)
+                        }
+                        Spacer(Modifier.height(20.dp))
+                        TvWatchButton(button, onClick = ::startWatch)
+                    },
+                )
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (resolving || watchUrl != null) {
+            BackHandler {
+                backGuard[0] = android.os.SystemClock.elapsedRealtime()
+                resolving = false
+                watchUrl = null
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+            ) {
+                val url = watchUrl
+                if (url == null) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                } else {
+                    WatchPlayer(
+                        url = url,
+                        title = movie.title,
+                        logoUrl = facts[movie.id]?.logo ?: movie.logoUrl,
+                        onDismiss = {
+                            backGuard[0] = android.os.SystemClock.elapsedRealtime()
+                            watchUrl = null
+                        },
+                    )
+                }
+            }
+        }
     }
 }

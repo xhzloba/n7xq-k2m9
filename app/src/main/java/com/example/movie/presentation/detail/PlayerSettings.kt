@@ -21,9 +21,19 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -39,6 +49,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.movie.R
+import com.example.movie.presentation.tv.LocalTelevision
+import com.example.movie.presentation.tv.tvRing
+import kotlinx.coroutines.delay
 import com.example.movie.data.player.WatchCodec
 import com.example.movie.data.player.WatchEpisode
 import com.example.movie.data.player.WatchKind
@@ -84,6 +97,32 @@ private val delays = listOf(
 )
 
 private data class TrackRow(val group: Tracks.Group, val index: Int, val label: String)
+
+internal class TvMenuPad {
+    var up: () -> Unit = {}
+    var down: () -> Unit = {}
+    var ok: () -> Unit = {}
+    var back: () -> Unit = {}
+}
+
+internal val LocalTvMenuPad = staticCompositionLocalOf { TvMenuPad() }
+
+private class MenuGrab(val requester: FocusRequester) {
+    var taken: Boolean = false
+}
+
+private val LocalMenuGrab = staticCompositionLocalOf<MenuGrab?> { null }
+
+@Composable
+private fun Modifier.menuTarget(): Modifier {
+    val grab = LocalMenuGrab.current
+    val claim = remember(grab) {
+        grab?.takeUnless { it.taken }?.also { it.taken = true }
+    }
+    return this
+        .then(if (claim != null) Modifier.focusRequester(claim.requester) else Modifier)
+        .tvRing()
+}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -170,162 +209,304 @@ internal fun PlayerMenu(
                 onClick = onClose,
             )
         }
+        val television = LocalTelevision.current
+        val entries = menuRows(
+            player = player,
+            page = page,
+            picture = picture,
+            episodes = episodes,
+            selectedEpisode = selectedEpisode,
+            delayUs = delayUs,
+            brightness = brightness,
+            autoNext = autoNext,
+            underCamera = underCamera,
+            showLogo = showLogo,
+            hdr = hdr,
+            qualityPinned = qualityPinned,
+            manifests = manifests,
+            selectedManifest = selectedManifest,
+            autoCodec = autoCodec,
+            video = video,
+            audio = audio,
+            text = text,
+            onManifest = onManifest,
+            onAutoCodec = onAutoCodec,
+            onPage = onPage,
+            onClose = onClose,
+            onSpeed = onSpeed,
+            onPicture = onPicture,
+            onEpisode = onEpisode,
+            onAudio = onAudio,
+            onDelay = onDelay,
+            onBrightness = onBrightness,
+            onAutoNext = onAutoNext,
+            onUnderCamera = onUnderCamera,
+            onShowLogo = onShowLogo,
+            onHdr = onHdr,
+            onVideoPinned = onVideoPinned,
+        )
+        var index by remember(page) { mutableIntStateOf(0) }
+        val shown = index.coerceIn(0, entries.lastIndex.coerceAtLeast(0))
+        val scroll = rememberScrollState()
+        val density = LocalDensity.current
+        LaunchedEffect(shown) {
+            val y = with(density) { (shown * 52).dp.roundToPx() }
+            scroll.animateScrollTo(y.coerceAtMost(scroll.maxValue))
+        }
+        val menuPad = LocalTvMenuPad.current
+        SideEffect {
+            menuPad.up = { index = (shown - 1).coerceAtLeast(0) }
+            menuPad.down = { index = (shown + 1).coerceAtMost(entries.lastIndex.coerceAtLeast(0)) }
+            menuPad.ok = { entries.getOrNull(shown)?.onClick?.invoke() }
+            menuPad.back = onBack
+        }
         Column(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scroll),
         ) {
-            when (page) {
-                PlayerPage.Root -> {
-                    val playingCodec = manifests.firstOrNull { it.url == selectedManifest }
-                    if (manifests.size > 1 && playingCodec != null) {
-                        val codecValue = if (autoCodec) {
-                            stringResource(R.string.player_codec_auto)
-                        } else {
-                            stringResource(playingCodec.codecLabel())
-                        }
-                        NavRow(stringResource(R.string.player_codec), codecValue) {
-                            onPage(PlayerPage.Codec)
-                        }
-                    }
-                    NavRow(stringResource(R.string.player_speed), speedLabel(player.playbackParameters.speed)) {
-                        onPage(PlayerPage.Speed)
-                    }
-                    NavRow(stringResource(R.string.player_picture), stringResource(picture.label)) {
-                        onPage(PlayerPage.Scale)
-                    }
-                    NavRow(
-                        stringResource(R.string.player_hdr),
-                        stringResource(if (hdr) R.string.player_on else R.string.player_off),
-                    ) { onHdr(!hdr) }
-                    NavRow(stringResource(R.string.player_delay), stringResource(delayLabel(delayUs))) {
-                        onPage(PlayerPage.Delay)
-                    }
-                    NavRow(
-                        stringResource(R.string.player_brightness),
-                        if (brightness == null) {
-                            stringResource(R.string.player_brightness_system)
-                        } else {
-                            "${(brightness * 100).toInt()}%"
-                        },
-                    ) { onPage(PlayerPage.Brightness) }
-                    NavRow(
-                        stringResource(R.string.player_under_camera),
-                        stringResource(if (underCamera) R.string.player_on else R.string.player_off),
-                    ) { onUnderCamera(!underCamera) }
-                    NavRow(
-                        stringResource(R.string.player_logo),
-                        stringResource(if (showLogo) R.string.player_on else R.string.player_off),
-                    ) { onShowLogo(!showLogo) }
-                    if (episodes.size > 1) {
-                        NavRow(
-                            stringResource(R.string.player_auto_next),
-                            stringResource(if (autoNext) R.string.player_on else R.string.player_off),
-                        ) { onAutoNext(!autoNext) }
-                    }
+            if (entries.isEmpty()) Missing()
+            entries.forEachIndexed { i, entry ->
+                MenuLine(entry, lit = television && i == shown)
+            }
+            if (page == PlayerPage.Brightness) {
+                Slider(
+                    value = brightness ?: 0.5f,
+                    onValueChange = onBrightness,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+private class MenuRow(
+    val label: String,
+    val value: String? = null,
+    val checked: Boolean = false,
+    val chevron: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun menuRows(
+    player: ExoPlayer,
+    page: PlayerPage,
+    picture: PictureMode,
+    episodes: List<WatchEpisode>,
+    selectedEpisode: WatchEpisode?,
+    delayUs: Long,
+    brightness: Float?,
+    autoNext: Boolean,
+    underCamera: Boolean,
+    showLogo: Boolean,
+    hdr: Boolean,
+    qualityPinned: Boolean,
+    manifests: List<WatchManifest>,
+    selectedManifest: String,
+    autoCodec: Boolean,
+    video: List<TrackRow>,
+    audio: List<TrackRow>,
+    text: List<TrackRow>,
+    onManifest: (WatchManifest) -> Unit,
+    onAutoCodec: () -> Unit,
+    onPage: (PlayerPage) -> Unit,
+    onClose: () -> Unit,
+    onSpeed: (Float) -> Unit,
+    onPicture: (PictureMode) -> Unit,
+    onEpisode: (WatchEpisode) -> Unit,
+    onAudio: (Tracks.Group, Int) -> Unit,
+    onDelay: (Long) -> Unit,
+    onBrightness: (Float?) -> Unit,
+    onAutoNext: (Boolean) -> Unit,
+    onUnderCamera: (Boolean) -> Unit,
+    onShowLogo: (Boolean) -> Unit,
+    onHdr: (Boolean) -> Unit,
+    onVideoPinned: (Boolean) -> Unit,
+): List<MenuRow> {
+    val on = stringResource(R.string.player_on)
+    val off = stringResource(R.string.player_off)
+    return when (page) {
+        PlayerPage.Root -> buildList {
+            val playingCodec = manifests.firstOrNull { it.url == selectedManifest }
+            if (manifests.size > 1 && playingCodec != null) {
+                val codecValue = if (autoCodec) {
+                    stringResource(R.string.player_codec_auto)
+                } else {
+                    stringResource(playingCodec.codecLabel())
                 }
-                PlayerPage.Quality -> {
-                    Choice(stringResource(R.string.player_quality_auto), !qualityPinned) {
-                        onVideoPinned(false)
-                        player.selectTrack(C.TRACK_TYPE_VIDEO, null, null)
-                        onClose()
-                    }
-                    if (video.isEmpty()) Missing() else video.forEach { row ->
-                        Choice(row.label, qualityPinned && overrideIndex(player, row.group) == row.index) {
-                            onVideoPinned(true)
-                            player.selectTrack(C.TRACK_TYPE_VIDEO, row.group, row.index)
-                            onClose()
-                        }
-                    }
-                }
-                PlayerPage.Codec -> {
-                    val playing = manifests.firstOrNull { it.url == selectedManifest }
-                    Choice(stringResource(R.string.player_codec_auto), autoCodec) {
-                        onAutoCodec()
-                        onClose()
-                    }
-                    manifests.distinctBy { it.codec to it.kind }.forEach { manifest ->
-                        Choice(
-                            stringResource(manifest.codecLabel()),
-                            !autoCodec && playing?.codec == manifest.codec && playing.kind == manifest.kind,
-                        ) {
-                            onManifest(manifest)
-                            onClose()
-                        }
-                    }
-                }
-                PlayerPage.Audio -> {
-                    if (audio.isEmpty()) Missing() else audio.forEach { row ->
-                        Choice(row.label, row.group.isTrackSelected(row.index)) {
-                            onAudio(row.group, row.index)
-                            onClose()
-                        }
-                    }
-                }
-                PlayerPage.Episodes -> episodes.forEach { item ->
-                    Choice(
-                        stringResource(R.string.player_episode, item.season, item.episode),
-                        item.season == selectedEpisode?.season && item.episode == selectedEpisode.episode,
+                add(MenuRow(stringResource(R.string.player_codec), codecValue, chevron = true) {
+                    onPage(PlayerPage.Codec)
+                })
+            }
+            add(MenuRow(stringResource(R.string.player_speed), speedLabel(player.playbackParameters.speed), chevron = true) {
+                onPage(PlayerPage.Speed)
+            })
+            add(MenuRow(stringResource(R.string.player_picture), stringResource(picture.label), chevron = true) {
+                onPage(PlayerPage.Scale)
+            })
+            add(MenuRow(stringResource(R.string.player_hdr), if (hdr) on else off) { onHdr(!hdr) })
+            add(MenuRow(stringResource(R.string.player_delay), stringResource(delayLabel(delayUs)), chevron = true) {
+                onPage(PlayerPage.Delay)
+            })
+            val bright = if (brightness == null) {
+                stringResource(R.string.player_brightness_system)
+            } else {
+                "${(brightness * 100).toInt()}%"
+            }
+            add(MenuRow(stringResource(R.string.player_brightness), bright, chevron = true) {
+                onPage(PlayerPage.Brightness)
+            })
+            add(MenuRow(stringResource(R.string.player_under_camera), if (underCamera) on else off) {
+                onUnderCamera(!underCamera)
+            })
+            add(MenuRow(stringResource(R.string.player_logo), if (showLogo) on else off) { onShowLogo(!showLogo) })
+            if (episodes.size > 1) {
+                add(MenuRow(stringResource(R.string.player_auto_next), if (autoNext) on else off) {
+                    onAutoNext(!autoNext)
+                })
+            }
+        }
+        PlayerPage.Quality -> buildList {
+            add(MenuRow(stringResource(R.string.player_quality_auto), checked = !qualityPinned) {
+                onVideoPinned(false)
+                player.selectTrack(C.TRACK_TYPE_VIDEO, null, null)
+                onClose()
+            })
+            video.forEach { row ->
+                add(MenuRow(row.label, checked = qualityPinned && overrideIndex(player, row.group) == row.index) {
+                    onVideoPinned(true)
+                    player.selectTrack(C.TRACK_TYPE_VIDEO, row.group, row.index)
+                    onClose()
+                })
+            }
+        }
+        PlayerPage.Codec -> {
+            val playing = manifests.firstOrNull { it.url == selectedManifest }
+            buildList {
+                add(MenuRow(stringResource(R.string.player_codec_auto), checked = autoCodec) {
+                    onAutoCodec()
+                    onClose()
+                })
+                manifests.distinctBy { it.codec to it.kind }.forEach { manifest ->
+                    add(MenuRow(
+                        stringResource(manifest.codecLabel()),
+                        checked = !autoCodec && playing?.codec == manifest.codec && playing.kind == manifest.kind,
                     ) {
-                        onEpisode(item)
+                        onManifest(manifest)
                         onClose()
-                    }
-                }
-                PlayerPage.Subtitles -> {
-                    val subsOff = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes
-                    Choice(stringResource(R.string.player_subtitles_off), subsOff || text.none { it.group.isTrackSelected(it.index) }) {
-                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                            .build()
-                        onClose()
-                    }
-                    if (text.isEmpty()) Missing() else text.forEach { row ->
-                        Choice(row.label, !subsOff && row.group.isTrackSelected(row.index)) {
-                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                .setOverrideForType(TrackSelectionOverride(row.group.mediaTrackGroup, listOf(row.index)))
-                                .build()
-                            onClose()
-                        }
-                    }
-                }
-                PlayerPage.Speed -> speeds.forEach { speed ->
-                    val label = if (speed == 1f) stringResource(R.string.player_speed_normal) else "${speed}×"
-                    Choice(label, player.playbackParameters.speed == speed) {
-                        onSpeed(speed)
-                        onClose()
-                    }
-                }
-                PlayerPage.Scale -> PictureMode.entries.forEach { mode ->
-                    Choice(stringResource(mode.label), picture == mode) {
-                        onPicture(mode)
-                        onClose()
-                    }
-                }
-                PlayerPage.Delay -> delays.forEach { (us, label) ->
-                    Choice(stringResource(label), delayUs == us) {
-                        onDelay(us)
-                        onClose()
-                    }
-                }
-                PlayerPage.Brightness -> {
-                    Choice(stringResource(R.string.player_brightness_system), brightness == null) {
-                        onBrightness(null)
-                    }
-                    Slider(
-                        value = brightness ?: 0.5f,
-                        onValueChange = onBrightness,
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-                        ),
-                    )
+                    })
                 }
             }
+        }
+        PlayerPage.Audio -> audio.map { row ->
+            MenuRow(row.label, checked = row.group.isTrackSelected(row.index)) {
+                onAudio(row.group, row.index)
+                onClose()
+            }
+        }
+        PlayerPage.Episodes -> episodes.map { item ->
+            MenuRow(
+                stringResource(R.string.player_episode, item.season, item.episode),
+                checked = item.season == selectedEpisode?.season && item.episode == selectedEpisode.episode,
+            ) {
+                onEpisode(item)
+                onClose()
+            }
+        }
+        PlayerPage.Subtitles -> {
+            val subsOff = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes
+            buildList {
+                add(MenuRow(
+                    stringResource(R.string.player_subtitles_off),
+                    checked = subsOff || text.none { it.group.isTrackSelected(it.index) },
+                ) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .build()
+                    onClose()
+                })
+                text.forEach { row ->
+                    add(MenuRow(row.label, checked = !subsOff && row.group.isTrackSelected(row.index)) {
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .setOverrideForType(TrackSelectionOverride(row.group.mediaTrackGroup, listOf(row.index)))
+                            .build()
+                        onClose()
+                    })
+                }
+            }
+        }
+        PlayerPage.Speed -> speeds.map { speed ->
+            val label = if (speed == 1f) stringResource(R.string.player_speed_normal) else "${speed}×"
+            MenuRow(label, checked = player.playbackParameters.speed == speed) {
+                onSpeed(speed)
+                onClose()
+            }
+        }
+        PlayerPage.Scale -> PictureMode.entries.map { mode ->
+            MenuRow(stringResource(mode.label), checked = picture == mode) {
+                onPicture(mode)
+                onClose()
+            }
+        }
+        PlayerPage.Delay -> delays.map { (us, label) ->
+            MenuRow(stringResource(label), checked = delayUs == us) {
+                onDelay(us)
+                onClose()
+            }
+        }
+        PlayerPage.Brightness -> listOf(
+            MenuRow(stringResource(R.string.player_brightness_system), checked = brightness == null) {
+                onBrightness(null)
+            },
+        )
+    }
+}
+
+@Composable
+private fun MenuLine(entry: MenuRow, lit: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .background(if (lit) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = entry.onClick,
+            )
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = entry.label, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        if (entry.value != null) {
+            Text(text = entry.value, color = Color(0xFFB0B0B0), fontSize = 14.sp)
+        }
+        if (entry.checked) {
+            Icon(
+                painter = painterResource(R.drawable.ic_player_check),
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        if (entry.chevron) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                painter = painterResource(R.drawable.ic_player_next),
+                contentDescription = null,
+                tint = Color(0xFFB0B0B0),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -449,6 +630,7 @@ private fun NavRow(label: String, value: String, onClick: () -> Unit) {
                 indication = null,
                 onClick = onClick,
             )
+            .menuTarget()
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -475,6 +657,7 @@ private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
                 indication = null,
                 onClick = onClick,
             )
+            .menuTarget()
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -500,7 +683,8 @@ private fun MenuIcon(icon: Int, description: String, modifier: Modifier, onClick
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
-            ),
+            )
+            .tvRing(),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

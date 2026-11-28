@@ -1,0 +1,913 @@
+package com.example.movie.tvui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.movie.R
+import com.example.movie.di.LocalAppContainer
+import com.example.movie.domain.model.CastMember
+import com.example.movie.domain.model.Movie
+import com.example.movie.domain.model.MovieDetail
+import com.example.movie.presentation.common.ImdbScore
+import com.example.movie.presentation.common.KpScore
+import com.example.movie.ui.theme.CinemaMuted
+import com.example.movie.ui.theme.PosterShape
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+internal class DetailSpot {
+    var section: Int = 0
+    var index: Int = 0
+}
+
+private val CastPhoto = 128.dp
+private val PosterH = 200.dp
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun TvDetailColumn(
+    movie: Movie,
+    width: Dp,
+    visible: Boolean,
+    menuFocused: Boolean,
+    onOpenMovie: (Movie) -> Unit,
+    onReachMenu: () -> Unit,
+    onClose: () -> Unit,
+    backGuard: LongArray,
+    spot: DetailSpot,
+    live: Boolean = true,
+    onLoaded: (MovieDetail) -> Unit,
+    header: @Composable (Modifier, MovieDetail?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val container = LocalAppContainer.current
+    val scroll = rememberScrollState()
+    var detail by remember(movie.id) { mutableStateOf<MovieDetail?>(null) }
+    LaunchedEffect(movie.id) {
+        if (spot.section == 0) scroll.scrollTo(0)
+    }
+    LaunchedEffect(movie.id) {
+        val loaded = container.getMovieDetail(movie.id).getOrNull() ?: return@LaunchedEffect
+        detail = loaded
+        onLoaded(loaded)
+    }
+    val loaded = detail
+    val cast = loaded?.cast.orEmpty()
+    val similar = loaded?.similar.orEmpty()
+    val sequels = loaded?.sequels.orEmpty()
+    val overview = loaded?.overview?.takeIf { it.isNotBlank() } ?: movie.overview
+    val director = (loaded?.director?.takeIf { it.isNotBlank() } ?: movie.director)
+        .substringBefore(',')
+        .trim()
+    val watch = remember { FocusRequester() }
+    val overviewLead = remember { FocusRequester() }
+    val castLead = remember { FocusRequester() }
+    val similarLead = remember { FocusRequester() }
+    val sequelLead = remember { FocusRequester() }
+    var reading by remember(movie.id) { mutableStateOf(false) }
+    var section by remember(movie.id) { mutableIntStateOf(spot.section) }
+    var lastStep by remember { mutableLongStateOf(0L) }
+    val stops = buildList {
+        add(0 to watch)
+        if (overview.isNotBlank()) add(1 to overviewLead)
+        if (cast.isNotEmpty()) add(2 to castLead)
+        if (similar.isNotEmpty()) add(4 to similarLead)
+        if (sequels.isNotEmpty()) add(5 to sequelLead)
+    }
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    var pinTop by remember(movie.id) { mutableStateOf(spot.section == 0) }
+    val edge = remember {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                if (pinTop) return 0f
+                val trailing = offset + size
+                return when {
+                    offset >= 0f && trailing <= containerSize -> 0f
+                    offset < 0f -> offset
+                    else -> trailing - containerSize
+                }
+            }
+        }
+    }
+    BackHandler(enabled = visible && !menuFocused) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - backGuard[0] < 400L) return@BackHandler
+        backGuard[0] = now
+        if (reading) view.post { reading = false } else view.post { onClose() }
+    }
+    LaunchedEffect(movie.id, visible, detail, cast.size, similar.size, sequels.size) {
+        if (!visible || menuFocused) return@LaunchedEffect
+        val place = spot.section
+        val rowReady = when (place) {
+            2 -> cast.isNotEmpty()
+            4 -> similar.isNotEmpty()
+            5 -> sequels.isNotEmpty()
+            else -> false
+        }
+        if (rowReady) return@LaunchedEffect
+        if (detail == null && place != 0 && place != 1) return@LaunchedEffect
+        val target = if (place == 1 && overview.isNotBlank()) overviewLead else watch
+        pinTop = target === watch
+        repeat(8) {
+            if (menuFocused) return@LaunchedEffect
+            val moved = runCatching { target.requestFocus() }
+            if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
+            delay(40)
+        }
+    }
+    var wasPlaying by remember(movie.id) { mutableStateOf(!live) }
+    LaunchedEffect(live) {
+        val back = live && wasPlaying
+        wasPlaying = !live
+        if (!back) return@LaunchedEffect
+        pinTop = true
+        section = 0
+        scroll.scrollTo(0)
+        repeat(8) {
+            val moved = runCatching { watch.requestFocus() }
+            if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
+            delay(32)
+        }
+    }
+    var wasReading by remember(movie.id) { mutableStateOf(false) }
+    LaunchedEffect(reading) {
+        val closing = wasReading && !reading
+        wasReading = reading
+        if (!closing) return@LaunchedEffect
+        repeat(8) {
+            val moved = runCatching { overviewLead.requestFocus() }
+            if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
+            delay(32)
+        }
+    }
+    Box(modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides edge) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (event.key == Key.Back || event.key == Key.Escape) {
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - backGuard[0] < 400L) return@onPreviewKeyEvent true
+                    backGuard[0] = now
+                    if (reading) view.post { reading = false } else view.post { onClose() }
+                    return@onPreviewKeyEvent true
+                }
+                if (reading) return@onPreviewKeyEvent false
+                val vertical = event.key == Key.DirectionDown || event.key == Key.DirectionUp
+                val open = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter
+                if (open && section == 1 && overview.isNotBlank()) {
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                    val native = event.nativeKeyEvent
+                    if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                    reading = true
+                    return@onPreviewKeyEvent true
+                }
+                if (!vertical) return@onPreviewKeyEvent false
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                val native = event.nativeKeyEvent
+                val now = android.os.SystemClock.uptimeMillis()
+                if (native.repeatCount > 0 && now - lastStep < 160L) return@onPreviewKeyEvent true
+                lastStep = now
+                val index = stops.indexOfFirst { it.first == section }.let { if (it < 0) 0 else it }
+                val step = if (event.key == Key.DirectionDown) 1 else -1
+                val next = stops.getOrNull(index + step) ?: return@onPreviewKeyEvent true
+                pinTop = next.first == 0
+                val moved = runCatching { next.second.requestFocus() }
+                if (moved.isSuccess && moved.getOrNull() != false) {
+                    section = next.first
+                    if (next.first == 0) scope.launch { scroll.animateScrollTo(0) }
+                }
+                true
+            }
+            .verticalScroll(scroll)
+            .padding(top = 52.dp, bottom = 72.dp),
+    ) {
+        Box(Modifier.padding(start = TvRailInset)) {
+        header(
+            Modifier
+                .focusRequester(watch)
+                .onPreviewKeyEvent { event ->
+                    if (event.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                    val native = event.nativeKeyEvent
+                    if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                    onReachMenu()
+                    true
+                }
+                .onFocusChanged {
+                    if (it.isFocused) {
+                        section = 0
+                        spot.section = 0
+                        pinTop = true
+                        scope.launch { scroll.animateScrollTo(0) }
+                    }
+                }
+                .focusProperties {
+                    canFocus = live
+                    up = FocusRequester.Cancel
+                    down = FocusRequester.Cancel
+                    left = FocusRequester.Cancel
+                },
+            loaded,
+        )
+        }
+        if (overview.isNotBlank() || director.isNotBlank()) {
+            Spacer(Modifier.height(22.dp))
+            TvOverviewBlock(
+                text = overview,
+                director = director,
+                width = width,
+                lead = overviewLead,
+                live = live,
+                onOpen = { reading = true },
+                onReachMenu = onReachMenu,
+                onSection = {
+                    section = 1
+                    spot.section = 1
+                },
+            )
+        }
+        if (cast.isNotEmpty()) {
+            Spacer(Modifier.height(26.dp))
+            TvPeopleRow(
+                title = stringResource(R.string.section_cast),
+                people = cast,
+                up = FocusRequester.Cancel,
+                down = FocusRequester.Cancel,
+                lead = castLead,
+                live = live,
+                grab = spot.section == 2,
+                start = spot.index,
+                onReachMenu = onReachMenu,
+                onSection = { index ->
+                    section = 2
+                    spot.section = 2
+                    spot.index = index
+                },
+            )
+        }
+        if (similar.isNotEmpty()) {
+            Spacer(Modifier.height(26.dp))
+            TvDetailRail(
+                title = stringResource(R.string.section_similar),
+                movies = similar,
+                up = FocusRequester.Cancel,
+                down = FocusRequester.Cancel,
+                lead = similarLead,
+                live = live,
+                grab = spot.section == 4,
+                start = spot.index,
+                onSection = { index ->
+                    section = 4
+                    spot.section = 4
+                    spot.index = index
+                },
+                onOpen = onOpenMovie,
+                onReachMenu = onReachMenu,
+            )
+        }
+        if (sequels.isNotEmpty()) {
+            Spacer(Modifier.height(26.dp))
+            TvDetailRail(
+                title = stringResource(R.string.section_sequels),
+                movies = sequels,
+                up = FocusRequester.Cancel,
+                down = FocusRequester.Cancel,
+                lead = sequelLead,
+                live = live,
+                grab = spot.section == 5,
+                start = spot.index,
+                onSection = { index ->
+                    section = 5
+                    spot.section = 5
+                    spot.index = index
+                },
+                onOpen = onOpenMovie,
+                onReachMenu = onReachMenu,
+            )
+        }
+    }
+    }
+        if (reading && overview.isNotBlank()) {
+            TvOverviewPlate(overview) { reading = false }
+        }
+    }
+}
+
+@Composable
+internal fun TvScoreRow(imdb: Float?, kp: Float?) {
+    if (imdb == null && kp == null) return
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (imdb != null) {
+            ImdbScore(
+                score = imdb,
+                color = Color.White.copy(alpha = 0.92f),
+                iconHeight = 12.dp,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Normal,
+            )
+        }
+        if (kp != null) {
+            KpScore(
+                score = kp,
+                color = Color.White.copy(alpha = 0.92f),
+                iconSize = 12.dp,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Normal,
+            )
+        }
+        if (imdb != null && kp != null) {
+            TvScoreBlend(((imdb + kp) * 5f).roundToInt().coerceIn(0, 100))
+        }
+    }
+}
+
+@Composable
+private fun TvScoreBlend(percent: Int) {
+    val high = percent >= 60
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Image(
+            painter = painterResource(if (high) R.drawable.ic_rating_high else R.drawable.ic_rating_low),
+            contentDescription = null,
+            modifier = Modifier
+                .height(13.dp)
+                .aspectRatio(if (high) 42f / 48f else 52f / 48f),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = "$percent%",
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+internal fun TvWatchButton(modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Row(
+        modifier
+            .onFocusChanged { focused = it.isFocused }
+            .border(2.dp, if (focused) Color.White else Color.Transparent, shape)
+            .padding(3.dp)
+            .clip(shape)
+            .background(Color.White)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.PlayArrow,
+            contentDescription = null,
+            tint = Color.Black,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = stringResource(R.string.watch_now),
+            color = Color.Black,
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TvPeopleRow(
+    title: String,
+    people: List<CastMember>,
+    up: FocusRequester,
+    down: FocusRequester,
+    lead: FocusRequester,
+    live: Boolean,
+    grab: Boolean,
+    start: Int,
+    onReachMenu: () -> Unit,
+    onSection: (Int) -> Unit,
+) {
+    val identity = people.firstOrNull()?.let { it.id to it.name }
+    val listState = remember(identity) { LazyListState() }
+    val peers = remember(identity) { List((people.size - 1).coerceAtLeast(0)) { FocusRequester() } }
+    val requester: (Int) -> FocusRequester = { index -> if (index == 0) lead else peers[index - 1] }
+    var focusedIndex by remember(identity) { mutableIntStateOf(start.coerceIn(0, (people.size - 1).coerceAtLeast(0))) }
+    var rowFocused by remember(identity) { mutableStateOf(false) }
+    var riding by remember(identity) { mutableStateOf(false) }
+    LaunchedEffect(grab, people.size) {
+        if (!grab || people.isEmpty()) return@LaunchedEffect
+        val index = start.coerceIn(0, people.lastIndex)
+        focusedIndex = index
+        repeat(8) {
+            val target = requester(index)
+            if (runCatching { target.requestFocus() }.getOrNull() == true) return@LaunchedEffect
+            listState.scrollToItem(index)
+            delay(32)
+        }
+    }
+    LaunchedEffect(focusedIndex, rowFocused) {
+        if (!rowFocused || people.isEmpty()) {
+            riding = false
+            return@LaunchedEffect
+        }
+        val enter = !riding
+        riding = true
+        val parked = listState.firstVisibleItemIndex == focusedIndex &&
+            listState.firstVisibleItemScrollOffset == 0
+        if (enter && parked) return@LaunchedEffect
+        listState.animateScrollToItem(focusedIndex.coerceIn(0, people.lastIndex))
+    }
+    SectionTitle(title, Modifier.padding(start = TvRailInset))
+    Spacer(Modifier.height(12.dp))
+    CompositionLocalProvider(LocalBringIntoViewSpec provides StillPoster) {
+    LazyRow(
+        state = listState,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        contentPadding = PaddingValues(start = TvRailInset, end = 48.dp, top = 8.dp, bottom = 8.dp),
+        userScrollEnabled = false,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(CastPhoto + 8.dp + 32.dp + 16.dp)
+            .onFocusChanged { rowFocused = it.hasFocus },
+    ) {
+        itemsIndexed(people, key = { _, person -> person.id to person.name }) { index, person ->
+            var focused by remember { mutableStateOf(false) }
+            Column(
+                modifier = Modifier
+                    .width(CastPhoto)
+                    .focusRequester(requester(index))
+                    .rowMove(index, people.lastIndex, requester, listState, onReachMenu)
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused) {
+                            onSection(index)
+                            focusedIndex = index
+                        }
+                    }
+                    .focusProperties {
+                        canFocus = live
+                        this.up = up
+                        this.down = down
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    }
+                    .focusable(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PersonPhoto(person.photoUrl, person.name, focused)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = person.name,
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.height(32.dp),
+                )
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun PersonPhoto(url: String?, name: String, focused: Boolean) {
+    var failed by remember(url) { mutableStateOf(url.isNullOrBlank()) }
+    val scale by animateFloatAsState(if (focused) 1.04f else 1f, tween(160), label = "cast")
+    Box(
+        modifier = Modifier
+            .size(CastPhoto)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .border(2.dp, if (focused) Color.White else Color.Transparent, CircleShape)
+            .padding(if (focused) 0.dp else 2.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF2A2A2E)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!failed) {
+            AsyncImage(
+                model = url,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                onError = { failed = true },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = name.take(1).uppercase(),
+                color = Color.White.copy(alpha = 0.7f),
+                fontSize = 28.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TvDetailRail(
+    title: String,
+    movies: List<Movie>,
+    up: FocusRequester,
+    down: FocusRequester,
+    lead: FocusRequester,
+    live: Boolean,
+    grab: Boolean,
+    start: Int,
+    onOpen: (Movie) -> Unit,
+    onReachMenu: () -> Unit,
+    onSection: (Int) -> Unit,
+) {
+    val identity = movies.firstOrNull()?.id
+    val listState = remember(identity) { LazyListState() }
+    val peers = remember(identity) { List((movies.size - 1).coerceAtLeast(0)) { FocusRequester() } }
+    val requester: (Int) -> FocusRequester = { index -> if (index == 0) lead else peers[index - 1] }
+    var focusedIndex by remember(identity) { mutableIntStateOf(start.coerceIn(0, (movies.size - 1).coerceAtLeast(0))) }
+    var rowFocused by remember(identity) { mutableStateOf(false) }
+    var riding by remember(identity) { mutableStateOf(false) }
+    LaunchedEffect(grab, movies.size) {
+        if (!grab || movies.isEmpty()) return@LaunchedEffect
+        val index = start.coerceIn(0, movies.lastIndex)
+        focusedIndex = index
+        repeat(8) {
+            val target = requester(index)
+            if (runCatching { target.requestFocus() }.getOrNull() == true) return@LaunchedEffect
+            listState.scrollToItem(index)
+            delay(32)
+        }
+    }
+    LaunchedEffect(focusedIndex, rowFocused) {
+        if (!rowFocused || movies.isEmpty()) {
+            riding = false
+            return@LaunchedEffect
+        }
+        val enter = !riding
+        riding = true
+        val parked = listState.firstVisibleItemIndex == focusedIndex &&
+            listState.firstVisibleItemScrollOffset == 0
+        if (enter && parked) return@LaunchedEffect
+        listState.animateScrollToItem(focusedIndex.coerceIn(0, movies.lastIndex))
+    }
+    SectionTitle(title, Modifier.padding(start = TvRailInset))
+    Spacer(Modifier.height(12.dp))
+    val posterW = PosterH * 0.68f
+    CompositionLocalProvider(LocalBringIntoViewSpec provides StillPoster) {
+    LazyRow(
+        state = listState,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        contentPadding = PaddingValues(start = TvRailInset, end = 48.dp, top = 8.dp, bottom = 8.dp),
+        userScrollEnabled = false,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(PosterH + 48.dp + 16.dp)
+            .onFocusChanged { rowFocused = it.hasFocus },
+    ) {
+        itemsIndexed(movies, key = { index, item -> "${item.id}#$index" }) { index, item ->
+            var focused by remember { mutableStateOf(false) }
+            val scale by animateFloatAsState(if (focused) 1.06f else 1f, tween(160), label = "poster")
+            Column(
+                modifier = Modifier
+                    .width(posterW)
+                    .focusRequester(requester(index))
+                    .rowMove(index, movies.lastIndex, requester, listState, onReachMenu)
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused) {
+                            onSection(index)
+                            focusedIndex = index
+                        }
+                    }
+                    .onPreviewKeyEvent { event ->
+                        val open = event.key == Key.DirectionCenter ||
+                            event.key == Key.Enter ||
+                            event.key == Key.NumPadEnter
+                        if (!open) return@onPreviewKeyEvent false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                        val native = event.nativeKeyEvent
+                        if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                        onOpen(item)
+                        true
+                    }
+                    .focusProperties {
+                        canFocus = live
+                        this.up = up
+                        this.down = down
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    }
+                    .focusable(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(PosterH)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .border(2.dp, if (focused) Color.White else Color.Transparent, PosterShape)
+                        .clip(PosterShape)
+                        .background(Color(0xFF2A2A2E)),
+                ) {
+                    val cover = item.posterUrl?.takeIf { it.isNotBlank() }
+                    if (cover != null) {
+                        AsyncImage(
+                            model = cover,
+                            contentDescription = stringResource(R.string.poster_content_description, item.title),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                Text(
+                    text = item.title,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                item.year?.let { year ->
+                    Text(
+                        text = year.toString(),
+                        color = CinemaMuted,
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
+                        modifier = Modifier.padding(top = 1.dp),
+                    )
+                }
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun SectionTitle(title: String, modifier: Modifier = Modifier) {
+    Text(
+        text = title,
+        color = Color.White,
+        fontSize = 18.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun TvOverviewBlock(
+    text: String,
+    director: String,
+    width: Dp,
+    lead: FocusRequester,
+    live: Boolean,
+    onOpen: () -> Unit,
+    onReachMenu: () -> Unit,
+    onSection: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.padding(start = TvRailInset).width(width)) {
+        if (text.isNotBlank()) {
+            Text(
+                text = text,
+                color = Color.White.copy(alpha = 0.84f),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .focusRequester(lead)
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused) onSection()
+                    }
+                    .onPreviewKeyEvent { event ->
+                        val open = event.key == Key.DirectionCenter ||
+                            event.key == Key.Enter ||
+                            event.key == Key.NumPadEnter
+                        val left = event.key == Key.DirectionLeft
+                        if (!open && !left) return@onPreviewKeyEvent false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                        val native = event.nativeKeyEvent
+                        if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                        if (left) onReachMenu() else onOpen()
+                        true
+                    }
+                    .focusProperties {
+                        canFocus = live
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                        left = FocusRequester.Cancel
+                    }
+                    .focusable()
+                    .border(
+                        width = 2.dp,
+                        color = if (focused) Color.White else Color.Transparent,
+                        shape = RoundedCornerShape(8.dp),
+                    )
+                    .padding(vertical = 2.dp),
+            )
+        }
+        if (director.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.detail_director, director),
+                color = Color(0xFFA1A1A6),
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvOverviewPlate(text: String, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    val view = LocalView.current
+    LaunchedEffect(Unit) {
+        repeat(8) {
+            val moved = runCatching { focus.requestFocus() }
+            if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
+            delay(40)
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(top = 28.dp, end = 28.dp, bottom = 28.dp),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Column(
+            Modifier
+                .width(420.dp)
+                .fillMaxHeight()
+                .focusRequester(focus)
+                .onPreviewKeyEvent { event ->
+                    if (event.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                    val native = event.nativeKeyEvent
+                    if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                    view.post { onClose() }
+                    true
+                }
+                .focusProperties {
+                    left = FocusRequester.Cancel
+                    right = FocusRequester.Cancel
+                    up = FocusRequester.Cancel
+                    down = FocusRequester.Cancel
+                }
+                .focusable()
+                .border(1.dp, Color.White.copy(alpha = 0.16f), PosterShape)
+                .clip(PosterShape)
+                .background(Color(0xFF0C0C0C))
+                .padding(18.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Text(
+                text = stringResource(R.string.tv_overview),
+                color = Color.White,
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = text,
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Modifier.rowMove(
+    index: Int,
+    last: Int,
+    requester: (Int) -> FocusRequester,
+    listState: LazyListState,
+    onMenu: () -> Unit,
+): Modifier {
+    val scope = rememberCoroutineScope()
+    return onPreviewKeyEvent { event ->
+        val left = event.key == Key.DirectionLeft
+        val right = event.key == Key.DirectionRight
+        if (!left && !right) return@onPreviewKeyEvent false
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+        val next = index + if (left) -1 else 1
+        if (next !in 0..last) {
+            if (left) onMenu()
+            return@onPreviewKeyEvent true
+        }
+        val target = requester(next)
+        val moved = runCatching { target.requestFocus() }
+        if (moved.isFailure || moved.getOrNull() == false) {
+            scope.launch {
+                listState.animateScrollToItem(next)
+                repeat(8) {
+                    val again = runCatching { target.requestFocus() }
+                    if (again.isSuccess && again.getOrNull() != false) return@launch
+                    delay(16)
+                }
+            }
+        }
+        true
+    }
+}
+

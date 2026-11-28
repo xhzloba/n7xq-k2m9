@@ -29,6 +29,8 @@
     <string name="poster_content_description">Постер «%1$s»</string>
     <string name="no_poster">No poster</string>
     <string name="watch_now">Смотреть</string>
+    <string name="tv_watch_online">Смотреть онлайн</string>
+    <string name="tv_overview">Описание</string>
     <string name="play_source_title">Как смотреть</string>
     <string name="play_source_online">Онлайн просмотр</string>
     <string name="play_source_offline">Офлайн</string>

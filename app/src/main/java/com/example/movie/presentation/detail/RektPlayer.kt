@@ -17,6 +17,7 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -49,6 +50,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +62,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -106,8 +111,10 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.movie.R
+import com.example.movie.presentation.tv.LocalPlayerTurn
 import com.example.movie.presentation.tv.LocalTelevision
 import com.example.movie.presentation.tv.dpadSkip
+import com.example.movie.presentation.tv.tvRing
 import com.example.movie.data.download.MediaCache
 import com.example.movie.data.player.CodecCeiling
 import com.example.movie.data.player.WatchCodec
@@ -329,8 +336,10 @@ internal fun RektPlayer(
     follow.episode = episode?.episode
     follow.emit = onProgress
     val haze = rememberHazeState()
+    val television = LocalTelevision.current
+    val turn = LocalPlayerTurn.current
     DisposableEffect(activity, window) {
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (turn) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         val previous = window.attributes.screenBrightness
         val previousCutout = window.attributes.layoutInDisplayCutoutMode
         val previousColor = window.colorMode
@@ -343,9 +352,11 @@ internal fun RektPlayer(
         }
         activity.addOnPictureInPictureModeChangedListener(pipListener)
         onDispose {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (turn) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
             activity.removeOnPictureInPictureModeChangedListener(pipListener)
-            controller.show(WindowInsetsCompat.Type.systemBars())
             window.colorMode = previousColor
             window.attributes = window.attributes.apply {
                 screenBrightness = previous
@@ -503,18 +514,84 @@ internal fun RektPlayer(
     val barsCrop = remember { BarsCrop() }
     val activeCrop = if (picture == PictureMode.Bars) current.frameCrop(videoHeight) else null
     barsCrop.crop = activeCrop
-    val television = LocalTelevision.current
+    val root = remember { FocusRequester() }
+    val play = remember { FocusRequester() }
+    val backFocus = remember { FocusRequester() }
+    val lockFocus = remember { FocusRequester() }
+    val pipFocus = remember { FocusRequester() }
+    val settingsFocus = remember { FocusRequester() }
+    val rewindFocus = remember { FocusRequester() }
+    val prevFocus = remember { FocusRequester() }
+    val nextFocus = remember { FocusRequester() }
+    val forwardFocus = remember { FocusRequester() }
+    val qualityFocus = remember { FocusRequester() }
+    val audioFocus = remember { FocusRequester() }
+    val episodesFocus = remember { FocusRequester() }
+    val subsFocus = remember { FocusRequester() }
+    val hasEpisodes = playback.episodes.size > 1
+    val padRows = if (hasEpisodes) {
+        listOf(
+            listOf(Pad.Back, Pad.Lock, Pad.Pip, Pad.Settings),
+            listOf(Pad.Rewind, Pad.Prev, Pad.Play, Pad.Next, Pad.Forward),
+            listOf(Pad.Quality, Pad.Audio, Pad.Episodes, Pad.Subs),
+        )
+    } else {
+        listOf(
+            listOf(Pad.Back, Pad.Lock, Pad.Pip, Pad.Settings),
+            listOf(Pad.Rewind, Pad.Play, Pad.Forward),
+            listOf(Pad.Quality, Pad.Audio, Pad.Subs),
+        )
+    }
+    var pad by remember { mutableStateOf(Pad.Play) }
+    val menuPad = remember { TvMenuPad() }
+    val keyStamp = remember { longArrayOf(0L, -1L) }
+    LaunchedEffect(chrome, page, television) {
+        if (!television) return@LaunchedEffect
+        if (page == null && chrome) pad = Pad.Play
+        repeat(8) {
+            if (runCatching { root.requestFocus() }.getOrNull() != false) return@LaunchedEffect
+            delay(32)
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(root)
+            .focusProperties { canFocus = television }
+            .focusable(television)
             .then(
                 if (!television) {
                     Modifier
                 } else {
                     Modifier.onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown || locked || page != null) return@onPreviewKeyEvent false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val stamp = event.nativeKeyEvent.eventTime
+                        val code = event.nativeKeyEvent.keyCode.toLong()
+                        if (stamp == keyStamp[0] && code == keyStamp[1]) return@onPreviewKeyEvent true
+                        keyStamp[0] = stamp
+                        keyStamp[1] = code
                         val repeat = event.nativeKeyEvent.repeatCount > 0
+                        if (page != null) {
+                            when (event.key) {
+                                Key.DirectionUp -> menuPad.up()
+                                Key.DirectionDown -> menuPad.down()
+                                Key.DirectionLeft -> menuPad.back()
+                                Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                    if (!repeat) menuPad.ok()
+                                }
+                                else -> return@onPreviewKeyEvent false
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        if (locked) {
+                            val ok = event.key == Key.DirectionCenter || event.key == Key.Enter ||
+                                event.key == Key.NumPadEnter || event.key == Key.DirectionUp
+                            if (!ok || repeat) return@onPreviewKeyEvent ok
+                            locked = false
+                            showChrome()
+                            true
+                        }
                         when (event.key) {
                             Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause, Key.Spacebar -> {
                                 if (player.isPlaying) player.pause() else player.play()
@@ -522,21 +599,59 @@ internal fun RektPlayer(
                                 true
                             }
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                if (chrome || repeat) return@onPreviewKeyEvent false
-                                if (player.isPlaying) player.pause() else player.play()
+                                if (repeat) return@onPreviewKeyEvent true
+                                if (!chrome) {
+                                    if (player.isPlaying) player.pause() else player.play()
+                                    showChrome()
+                                    return@onPreviewKeyEvent true
+                                }
+                                when (pad) {
+                                    Pad.Back -> onDismiss()
+                                    Pad.Lock -> locked = true
+                                    Pad.Pip -> activity.enterPip()
+                                    Pad.Settings -> open(PlayerPage.Root, settings = true)
+                                    Pad.Rewind -> player.seekBy(-10_000)
+                                    Pad.Prev -> playback.episodes.getOrNull(episodeIndex - 1)?.let { openEpisode(it.stream) }
+                                    Pad.Play -> if (player.isPlaying) player.pause() else player.play()
+                                    Pad.Next -> playback.episodes.getOrNull(episodeIndex + 1)?.let { openEpisode(it.stream) }
+                                    Pad.Forward -> player.seekBy(10_000)
+                                    Pad.Quality -> open(PlayerPage.Quality, settings = false)
+                                    Pad.Audio -> open(PlayerPage.Audio, settings = false)
+                                    Pad.Episodes -> open(PlayerPage.Episodes, settings = false)
+                                    Pad.Subs -> open(PlayerPage.Subtitles, settings = false)
+                                }
                                 showChrome()
                                 true
                             }
-                            Key.DirectionLeft, Key.DirectionRight -> {
-                                if (chrome) return@onPreviewKeyEvent false
-                                val delta = if (event.key == Key.DirectionLeft) -10_000L else 10_000L
-                                val length = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-                                player.seekTo((player.currentPosition + delta).coerceIn(0L, length))
-                                showChrome()
-                                true
-                            }
-                            Key.DirectionUp, Key.DirectionDown -> {
-                                if (chrome) return@onPreviewKeyEvent false
+                            Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown -> {
+                                if (!chrome) {
+                                    when (event.key) {
+                                        Key.DirectionLeft, Key.DirectionRight -> {
+                                            val delta = if (event.key == Key.DirectionLeft) -10_000L else 10_000L
+                                            val length = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                            player.seekTo((player.currentPosition + delta).coerceIn(0L, length))
+                                        }
+                                        else -> Unit
+                                    }
+                                    pad = Pad.Play
+                                    showChrome()
+                                    return@onPreviewKeyEvent true
+                                }
+                                val row = padRows.indexOfFirst { pad in it }.let { if (it < 0) 1 else it }
+                                val column = padRows[row].indexOf(pad).let { if (it < 0) 0 else it }
+                                val next = when (event.key) {
+                                    Key.DirectionLeft -> row to (column - 1).coerceAtLeast(0)
+                                    Key.DirectionRight -> row to (column + 1).coerceAtMost(padRows[row].lastIndex)
+                                    Key.DirectionUp -> {
+                                        val target = (row - 1).coerceAtLeast(0)
+                                        target to column.coerceAtMost(padRows[target].lastIndex)
+                                    }
+                                    else -> {
+                                        val target = (row + 1).coerceAtMost(padRows.lastIndex)
+                                        target to column.coerceAtMost(padRows[target].lastIndex)
+                                    }
+                                }
+                                pad = padRows[next.first][next.second]
                                 showChrome()
                                 true
                             }
@@ -559,6 +674,7 @@ internal fun RektPlayer(
                     useController = false
                     isFocusable = false
                     isFocusableInTouchMode = false
+                    descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     keepScreenOn = true
                     clipChildren = true
                     layoutParams = FrameLayout.LayoutParams(
@@ -571,6 +687,9 @@ internal fun RektPlayer(
                 }
             },
             update = {
+                it.isFocusable = false
+                it.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                if (it.hasFocus()) it.clearFocus()
                 it.player = player
                 it.resizeMode = when {
                     picture != PictureMode.Bars -> picture.resizeMode
@@ -600,7 +719,8 @@ internal fun RektPlayer(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = { showChrome() },
-                    ),
+                    )
+                    .focusProperties { canFocus = !television },
             )
         }
         if (!inPip && menu == null && chrome && !locked) {
@@ -609,6 +729,7 @@ internal fun RektPlayer(
             } else {
                 WindowInsets.systemBars.union(WindowInsets.displayCutout)
             }
+            Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -618,8 +739,9 @@ internal fun RektPlayer(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = { chrome = false },
-                    ),
-            ) {
+                    )
+                    .focusProperties { canFocus = !television },
+            )
             Column(
                 Modifier
                     .fillMaxSize()
@@ -631,6 +753,14 @@ internal fun RektPlayer(
                     logoUrl = logoUrl,
                     showLogo = settings.playerLogo,
                     episode = episode,
+                    backFocus = backFocus,
+                    lockFocus = lockFocus,
+                    pipFocus = pipFocus,
+                    settingsFocus = settingsFocus,
+                    backLit = pad == Pad.Back,
+                    lockLit = pad == Pad.Lock,
+                    pipLit = pad == Pad.Pip,
+                    settingsLit = pad == Pad.Settings,
                     onBack = onDismiss,
                     onLock = { locked = true },
                     onPip = { activity.enterPip() },
@@ -655,6 +785,14 @@ internal fun RektPlayer(
                     onAudio = { open(PlayerPage.Audio, settings = false) },
                     onEpisodes = { open(PlayerPage.Episodes, settings = false) },
                     onSubtitles = { open(PlayerPage.Subtitles, settings = false) },
+                    qualityFocus = qualityFocus,
+                    audioFocus = audioFocus,
+                    episodesFocus = episodesFocus,
+                    subsFocus = subsFocus,
+                    qualityLit = pad == Pad.Quality,
+                    audioLit = pad == Pad.Audio,
+                    episodesLit = pad == Pad.Episodes,
+                    subsLit = pad == Pad.Subs,
                     caption = trackCaption(
                         player,
                         tracks,
@@ -668,7 +806,17 @@ internal fun RektPlayer(
                 CenterControls(
                     haze = haze,
                     playing = playing,
-                    hasEpisodes = playback.episodes.size > 1,
+                    hasEpisodes = hasEpisodes,
+                    playFocus = play,
+                    rewindFocus = rewindFocus,
+                    prevFocus = prevFocus,
+                    nextFocus = nextFocus,
+                    forwardFocus = forwardFocus,
+                    rewindLit = pad == Pad.Rewind,
+                    prevLit = pad == Pad.Prev,
+                    playLit = pad == Pad.Play,
+                    nextLit = pad == Pad.Next,
+                    forwardLit = pad == Pad.Forward,
                     onRewind = {
                         player.seekBy(-10_000)
                         showChrome()
@@ -706,6 +854,7 @@ internal fun RektPlayer(
             )
         }
         if (!inPip && menu != null) {
+            CompositionLocalProvider(LocalTvMenuPad provides menuPad) {
             PlayerMenu(
                 player = player,
                 tracks = tracks,
@@ -778,6 +927,7 @@ internal fun RektPlayer(
                 },
                 onVideoPinned = { qualityPinned = it },
             )
+            }
         }
     }
 }
@@ -936,6 +1086,14 @@ private fun TopBar(
     logoUrl: String?,
     showLogo: Boolean,
     episode: WatchEpisode?,
+    backFocus: FocusRequester? = null,
+    lockFocus: FocusRequester? = null,
+    pipFocus: FocusRequester? = null,
+    settingsFocus: FocusRequester? = null,
+    backLit: Boolean = false,
+    lockLit: Boolean = false,
+    pipLit: Boolean = false,
+    settingsLit: Boolean = false,
     onBack: () -> Unit,
     onLock: () -> Unit,
     onPip: () -> Unit,
@@ -945,11 +1103,14 @@ private fun TopBar(
         Box(
             Modifier
                 .size(48.dp)
+                .playerTarget(backFocus)
+                .padLit(backLit)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onBack,
-                ),
+                )
+                .tvRing(),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -972,9 +1133,9 @@ private fun TopBar(
                 )
             }
         }
-        PlayerGlyph(R.drawable.ic_player_unlock, stringResource(R.string.player_lock), Modifier.size(44.dp), onLock)
-        PlayerGlyph(R.drawable.ic_player_pip, stringResource(R.string.player_pip), Modifier.size(44.dp), onPip)
-        PlayerGlyph(R.drawable.ic_player_settings, stringResource(R.string.player_settings), Modifier.size(44.dp), onSettings)
+        PlayerGlyph(R.drawable.ic_player_unlock, stringResource(R.string.player_lock), Modifier.size(44.dp), onLock, lockFocus, lockLit)
+        PlayerGlyph(R.drawable.ic_player_pip, stringResource(R.string.player_pip), Modifier.size(44.dp), onPip, pipFocus, pipLit)
+        PlayerGlyph(R.drawable.ic_player_settings, stringResource(R.string.player_settings), Modifier.size(44.dp), onSettings, settingsFocus, settingsLit)
     }
 }
 
@@ -983,6 +1144,16 @@ private fun CenterControls(
     haze: HazeState,
     playing: Boolean,
     hasEpisodes: Boolean,
+    playFocus: FocusRequester,
+    rewindFocus: FocusRequester? = null,
+    prevFocus: FocusRequester? = null,
+    nextFocus: FocusRequester? = null,
+    forwardFocus: FocusRequester? = null,
+    rewindLit: Boolean = false,
+    prevLit: Boolean = false,
+    playLit: Boolean = false,
+    nextLit: Boolean = false,
+    forwardLit: Boolean = false,
     onRewind: () -> Unit,
     onPrevious: () -> Unit,
     onPlay: () -> Unit,
@@ -990,10 +1161,12 @@ private fun CenterControls(
     onForward: () -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        SeekButton(rewind = true, onClick = onRewind)
+        SeekButton(rewind = true, onClick = onRewind, focus = rewindFocus, lit = rewindLit)
         if (hasEpisodes) {
             BareControl(
                 modifier = Modifier.padding(start = 8.dp).size(48.dp),
+                focus = prevFocus,
+                lit = prevLit,
                 onClick = onPrevious,
             ) {
                 Icon(
@@ -1007,6 +1180,8 @@ private fun CenterControls(
         GlassCircle(
             haze = haze,
             modifier = Modifier.padding(horizontal = 14.dp).size(70.dp),
+            focus = playFocus,
+            lit = playLit,
             onClick = onPlay,
         ) {
             if (playing) {
@@ -1028,6 +1203,8 @@ private fun CenterControls(
         if (hasEpisodes) {
             BareControl(
                 modifier = Modifier.padding(end = 8.dp).size(48.dp),
+                focus = nextFocus,
+                lit = nextLit,
                 onClick = onNext,
             ) {
                 Icon(
@@ -1038,7 +1215,7 @@ private fun CenterControls(
                 )
             }
         }
-        SeekButton(rewind = false, onClick = onForward)
+        SeekButton(rewind = false, onClick = onForward, focus = forwardFocus, lit = forwardLit)
     }
 }
 
@@ -1073,11 +1250,14 @@ private val Pause: ImageVector = ImageVector.Builder(
 private fun GlassCircle(
     haze: HazeState,
     modifier: Modifier,
+    focus: FocusRequester? = null,
+    lit: Boolean = false,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     Box(
         modifier
+            .padLit(lit)
             .clip(CircleShape)
             .hazeEffect(
                 state = haze,
@@ -1089,11 +1269,13 @@ private fun GlassCircle(
                 ),
             )
             .border(0.6.dp, Color.White.copy(alpha = 0.42f), CircleShape)
+            .playerTarget(focus)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
-            ),
+            )
+            .tvRing(),
         contentAlignment = Alignment.Center,
     ) {
         content()
@@ -1103,15 +1285,21 @@ private fun GlassCircle(
 @Composable
 private fun BareControl(
     modifier: Modifier,
+    focus: FocusRequester? = null,
+    lit: Boolean = false,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     Box(
-        modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = onClick,
-        ),
+        modifier
+            .playerTarget(focus)
+            .padLit(lit)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .tvRing(),
         contentAlignment = Alignment.Center,
     ) {
         content()
@@ -1119,8 +1307,8 @@ private fun BareControl(
 }
 
 @Composable
-private fun SeekButton(rewind: Boolean, onClick: () -> Unit) {
-    BareControl(modifier = Modifier.size(54.dp), onClick = onClick) {
+private fun SeekButton(rewind: Boolean, onClick: () -> Unit, focus: FocusRequester? = null, lit: Boolean = false) {
+    BareControl(modifier = Modifier.size(54.dp), focus = focus, lit = lit, onClick = onClick) {
         Icon(
             painter = painterResource(R.drawable.ic_player_seek),
             contentDescription = stringResource(if (rewind) R.string.player_rewind else R.string.player_forward),
@@ -1175,6 +1363,14 @@ private fun BottomBar(
     onAudio: () -> Unit,
     onEpisodes: () -> Unit,
     onSubtitles: () -> Unit,
+    qualityFocus: FocusRequester? = null,
+    audioFocus: FocusRequester? = null,
+    episodesFocus: FocusRequester? = null,
+    subsFocus: FocusRequester? = null,
+    qualityLit: Boolean = false,
+    audioLit: Boolean = false,
+    episodesLit: Boolean = false,
+    subsLit: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1193,34 +1389,55 @@ private fun BottomBar(
                 R.drawable.ic_player_quality,
                 caption.quality ?: stringResource(R.string.player_quality_auto),
                 onQuality,
+                qualityFocus,
+                qualityLit,
             )
             Action(
                 R.drawable.ic_player_audio,
                 caption.audio ?: stringResource(R.string.player_audio),
                 onAudio,
+                audioFocus,
+                audioLit,
             )
             if (hasEpisodes) {
-                Action(R.drawable.ic_player_episodes, stringResource(R.string.player_episodes), onEpisodes)
+                Action(
+                    R.drawable.ic_player_episodes,
+                    stringResource(R.string.player_episodes),
+                    onEpisodes,
+                    episodesFocus,
+                    episodesLit,
+                )
             }
             Action(
                 R.drawable.ic_player_subs,
                 caption.subtitles ?: stringResource(R.string.player_subtitles),
                 onSubtitles,
+                subsFocus,
+                subsLit,
             )
         }
     }
 }
 
 @Composable
-private fun Action(icon: Int, label: String, onClick: () -> Unit) {
+private fun Action(
+    icon: Int,
+    label: String,
+    onClick: () -> Unit,
+    focus: FocusRequester? = null,
+    lit: Boolean = false,
+) {
     Row(
         modifier = Modifier
             .widthIn(max = 148.dp)
+            .playerTarget(focus)
+            .padLit(lit)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             )
+            .tvRing()
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1298,14 +1515,40 @@ private fun TimeText(ms: Long) {
     Text(text = formatPlayerTime(ms), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
 }
 
+private enum class Pad {
+    Back, Lock, Pip, Settings,
+    Rewind, Prev, Play, Next, Forward,
+    Quality, Audio, Episodes, Subs,
+}
+
+private fun Modifier.playerTarget(focus: FocusRequester?): Modifier =
+    if (focus == null) this else this.focusRequester(focus)
+
+private fun Modifier.padLit(on: Boolean): Modifier = border(
+    width = if (on) 3.dp else 0.dp,
+    color = if (on) Color(0xFF3DDCFF) else Color.Transparent,
+    shape = RoundedCornerShape(14.dp),
+)
+
 @Composable
-private fun PlayerGlyph(icon: Int, description: String, modifier: Modifier, onClick: () -> Unit) {
+private fun PlayerGlyph(
+    icon: Int,
+    description: String,
+    modifier: Modifier,
+    onClick: () -> Unit,
+    focus: FocusRequester? = null,
+    lit: Boolean = false,
+) {
     Box(
-        modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = onClick,
-        ),
+        modifier
+            .playerTarget(focus)
+            .padLit(lit)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .tvRing(),
         contentAlignment = Alignment.Center,
     ) {
         Icon(painter = painterResource(icon), contentDescription = description, tint = Color.White, modifier = Modifier.size(24.dp))

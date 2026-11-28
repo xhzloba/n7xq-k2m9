@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -138,6 +139,10 @@ private class FlushEdge : BringIntoViewSpec {
             delta
         }
     }
+
+    fun stay() {
+        held = row
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -151,6 +156,8 @@ internal fun TvAllPage(
     onOpen: (Movie) -> Unit,
     onReachMenu: () -> Unit,
     onClose: () -> Unit,
+    backGuard: LongArray,
+    hold: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val container = LocalAppContainer.current
@@ -204,11 +211,34 @@ internal fun TvAllPage(
                 if (last >= movies.size + TitleLead - LoadAhead) model.loadMore(force = moved)
             }
     }
+    val paused = rememberUpdatedState(hold)
+    val held = remember { booleanArrayOf(false) }
+    val park = remember { intArrayOf(0, 0) }
+    LaunchedEffect(hold, movies.size) {
+        if (hold && !held[0]) {
+            park[0] = grid.firstVisibleItemIndex
+            park[1] = grid.firstVisibleItemScrollOffset
+        }
+        val leaving = held[0] && !hold
+        held[0] = hold
+        if (!leaving || movies.isEmpty() || menuFocused) return@LaunchedEffect
+        val index = posterTarget.coerceIn(0, movies.lastIndex)
+        grid.scrollToItem(park[0], park[1])
+        edge.anchor = if (index < GridColumns) titleLead else 0f
+        edge.row = index / GridColumns
+        edge.stay()
+        repeat(8) {
+            val target = requesters.getOrNull(index) ?: return@LaunchedEffect
+            if (runCatching { target.requestFocus() }.getOrNull() != false) return@LaunchedEffect
+            delay(40)
+        }
+    }
     LaunchedEffect(movies.isNotEmpty(), menuFocused) {
-        if (menuFocused || movies.isEmpty()) return@LaunchedEffect
+        if (menuFocused || paused.value || movies.isEmpty()) return@LaunchedEffect
         edge.anchor = titleLead
         edge.row = 0
         repeat(24) {
+            if (paused.value) return@LaunchedEffect
             val target = requesters.getOrNull(0)
             if (target != null && runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
             delay(50)
@@ -216,8 +246,14 @@ internal fun TvAllPage(
     }
     LaunchedEffect(returning) {
         if (menuFocused) return@LaunchedEffect
+        delay(48)
+        if (menuFocused || paused.value) return@LaunchedEffect
         val index = posterTarget.coerceIn(0, (movies.size - 1).coerceAtLeast(0))
+        edge.anchor = if (index < GridColumns) titleLead else 0f
+        edge.row = index / GridColumns
+        edge.stay()
         repeat(8) {
+            if (paused.value) return@LaunchedEffect
             val target = requesters.getOrNull(index) ?: return@repeat
             if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
             delay(40)
@@ -235,8 +271,12 @@ internal fun TvAllPage(
             .fillMaxSize()
             .drawBehind { drawPlexWash(wash, 1f, intensity = if (blur) 1f else 0.7f) }
             .onPreviewKeyEvent { event ->
+                if (hold) return@onPreviewKeyEvent false
                 if (event.key != Key.Back && event.key != Key.Escape) return@onPreviewKeyEvent false
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - backGuard[0] < 400L) return@onPreviewKeyEvent true
+                backGuard[0] = now
                 onClose()
                 true
             },
@@ -261,7 +301,7 @@ internal fun TvAllPage(
                 TvAllCell(
                     movie = movie,
                     focus = requesters[index],
-                    allow = !menuFocused,
+                    allow = !menuFocused && !hold,
                     topInset = if (row > 0) RowGap - GridGap else 0.dp,
                     edgeLeft = column == 0,
                     edgeRight = column == GridColumns - 1 || index == movies.lastIndex,

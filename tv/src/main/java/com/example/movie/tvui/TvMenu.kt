@@ -54,6 +54,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -181,6 +182,14 @@ internal fun TvSideMenu(
     val well = lerp(PillWell, 16.dp, travel)
     val iconSize = lerp(15.dp, 9.dp, travel)
     val kindFocus = remember { Kinds.map { FocusRequester() } }
+    val view = LocalView.current
+    val pickPlace: (TvPlace) -> Unit = { next ->
+        view.post {
+            closing = true
+            open = false
+            onOpen(next)
+        }
+    }
     var originY by remember { mutableFloatStateOf(0f) }
     var catalogY by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(reach) {
@@ -281,17 +290,13 @@ internal fun TvSideMenu(
                                     return@onPreviewKeyEvent true
                                 }
                                 when {
-                                    back -> {
+                                    back -> view.post {
                                         closing = true
                                         open = false
                                         onDismiss()
                                     }
                                     slot == TvSlot.Catalog && (right || enter) -> openKind()
-                                    right || enter -> slot.place?.let {
-                                        closing = true
-                                        open = false
-                                        onOpen(it)
-                                    }
+                                    right || enter -> slot.place?.let(pickPlace)
                                 }
                                 true
                             }
@@ -313,7 +318,7 @@ internal fun TvSideMenu(
                                 interactionSource = remember(slot) { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {
-                                    if (slot == TvSlot.Catalog) openKind() else slot.place?.let(onOpen)
+                                    if (slot == TvSlot.Catalog) openKind() else slot.place?.let(pickPlace)
                                 },
                             )
                             .padding(horizontal = 12.dp),
@@ -356,7 +361,7 @@ internal fun TvSideMenu(
                 ) {
                     Kinds.forEachIndexed { index, kind ->
                         var focused by remember(kind) { mutableStateOf(false) }
-                        val commit = { onOpen(kind) }
+                        val commit = { pickPlace(kind) }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -379,11 +384,7 @@ internal fun TvSideMenu(
                                     }
                                     when {
                                         back -> runCatching { focus[TvSlot.Catalog.ordinal].requestFocus() }
-                                        ok -> {
-                                            closing = true
-                                            open = false
-                                            commit()
-                                        }
+                                        ok -> commit()
                                     }
                                     true
                                 }
