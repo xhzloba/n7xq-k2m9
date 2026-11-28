@@ -89,6 +89,8 @@ import kotlin.math.roundToInt
 internal class DetailSpot {
     var section: Int = 0
     var index: Int = 0
+    val place = HashMap<Int, Int>()
+    val jump = HashMap<Int, (Int) -> Unit>()
 }
 
 private class DetailPin(var top: Boolean, var freeze: Boolean = false)
@@ -311,6 +313,14 @@ internal fun TvDetailColumn(
                     return@onPreviewKeyEvent true
                 }
                 pin.top = false
+                if (next.first == 2 || next.first == 4 || next.first == 5) {
+                    val saved = spot.place[next.first] ?: 0
+                    spot.index = saved
+                    spot.jump[next.first]?.invoke(saved)
+                    section = next.first
+                    spot.section = next.first
+                    return@onPreviewKeyEvent true
+                }
                 val moved = runCatching { next.second.requestFocus() }
                 if (moved.isSuccess && moved.getOrNull() != false) section = next.first
                 true
@@ -373,11 +383,13 @@ internal fun TvDetailColumn(
                 live = live,
                 grab = spot.section == 2,
                 start = spot.index,
+                arm = { spot.jump[2] = it },
                 onReachMenu = onReachMenu,
                 onSection = { index ->
                     section = 2
                     spot.section = 2
                     spot.index = index
+                    spot.place[2] = index
                 },
             )
         }
@@ -392,10 +404,12 @@ internal fun TvDetailColumn(
                 live = live,
                 grab = spot.section == 4,
                 start = spot.index,
+                arm = { spot.jump[4] = it },
                 onSection = { index ->
                     section = 4
                     spot.section = 4
                     spot.index = index
+                    spot.place[4] = index
                 },
                 onOpen = onOpenMovie,
                 onReachMenu = onReachMenu,
@@ -412,10 +426,12 @@ internal fun TvDetailColumn(
                 live = live,
                 grab = spot.section == 5,
                 start = spot.index,
+                arm = { spot.jump[5] = it },
                 onSection = { index ->
                     section = 5
                     spot.section = 5
                     spot.index = index
+                    spot.place[5] = index
                 },
                 onOpen = onOpenMovie,
                 onReachMenu = onReachMenu,
@@ -529,16 +545,35 @@ private fun TvPeopleRow(
     live: Boolean,
     grab: Boolean,
     start: Int,
+    arm: ((Int) -> Unit) -> Unit,
     onReachMenu: () -> Unit,
     onSection: (Int) -> Unit,
 ) {
     val identity = people.firstOrNull()?.let { it.id to it.name }
     val listState = remember(identity) { LazyListState() }
+    val scope = rememberCoroutineScope()
     val peers = remember(identity) { List((people.size - 1).coerceAtLeast(0)) { FocusRequester() } }
     val requester: (Int) -> FocusRequester = { index -> if (index == 0) lead else peers[index - 1] }
     var focusedIndex by remember(identity) { mutableIntStateOf(start.coerceIn(0, (people.size - 1).coerceAtLeast(0))) }
     var rowFocused by remember(identity) { mutableStateOf(false) }
     var riding by remember(identity) { mutableStateOf(false) }
+    SideEffect {
+        arm { raw ->
+            if (people.isEmpty()) return@arm
+            val index = raw.coerceIn(0, people.lastIndex)
+            focusedIndex = index
+            val target = requester(index)
+            val moved = runCatching { target.requestFocus() }.getOrNull() == true
+            if (moved) return@arm
+            scope.launch {
+                listState.scrollToItem(index)
+                repeat(12) {
+                    if (runCatching { target.requestFocus() }.getOrNull() == true) return@launch
+                    delay(24)
+                }
+            }
+        }
+    }
     LaunchedEffect(grab, people.size) {
         if (!grab || people.isEmpty()) return@LaunchedEffect
         val index = start.coerceIn(0, people.lastIndex)
@@ -664,17 +699,36 @@ private fun TvDetailRail(
     live: Boolean,
     grab: Boolean,
     start: Int,
+    arm: ((Int) -> Unit) -> Unit,
     onOpen: (Movie) -> Unit,
     onReachMenu: () -> Unit,
     onSection: (Int) -> Unit,
 ) {
     val identity = movies.firstOrNull()?.id
     val listState = remember(identity) { LazyListState() }
+    val scope = rememberCoroutineScope()
     val peers = remember(identity) { List((movies.size - 1).coerceAtLeast(0)) { FocusRequester() } }
     val requester: (Int) -> FocusRequester = { index -> if (index == 0) lead else peers[index - 1] }
     var focusedIndex by remember(identity) { mutableIntStateOf(start.coerceIn(0, (movies.size - 1).coerceAtLeast(0))) }
     var rowFocused by remember(identity) { mutableStateOf(false) }
     var riding by remember(identity) { mutableStateOf(false) }
+    SideEffect {
+        arm { raw ->
+            if (movies.isEmpty()) return@arm
+            val index = raw.coerceIn(0, movies.lastIndex)
+            focusedIndex = index
+            val target = requester(index)
+            val moved = runCatching { target.requestFocus() }.getOrNull() == true
+            if (moved) return@arm
+            scope.launch {
+                listState.scrollToItem(index)
+                repeat(12) {
+                    if (runCatching { target.requestFocus() }.getOrNull() == true) return@launch
+                    delay(24)
+                }
+            }
+        }
+    }
     LaunchedEffect(grab, movies.size) {
         if (!grab || movies.isEmpty()) return@LaunchedEffect
         val index = start.coerceIn(0, movies.lastIndex)
