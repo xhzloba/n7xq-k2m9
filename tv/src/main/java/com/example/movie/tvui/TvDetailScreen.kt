@@ -241,19 +241,27 @@ internal fun TvDetailColumn(
         }
         if (!landed && wantTop) pin.top = false
     }
-    var wasPlaying by remember(movie.id) { mutableStateOf(!live) }
+    var rails by remember(movie.id) { mutableStateOf(true) }
+    var wasPlaying by remember(movie.id) { mutableStateOf(false) }
     LaunchedEffect(live) {
-        val back = live && wasPlaying
-        wasPlaying = !live
-        if (!back) return@LaunchedEffect
+        if (!live) {
+            rails = false
+            wasPlaying = true
+            return@LaunchedEffect
+        }
+        if (!wasPlaying) return@LaunchedEffect
+        wasPlaying = false
         pin.top = true
         section = 0
+        spot.section = 0
         scroll.scrollTo(0)
-        repeat(8) {
-            val moved = runCatching { watch.requestFocus() }
-            if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
+        for (attempt in 0 until 8) {
+            if (runCatching { watch.requestFocus() }.getOrNull() == true) break
             delay(32)
         }
+        rails = true
+        delay(48)
+        if (section == 0 && pin.top) runCatching { watch.requestFocus() }
     }
     var wasReading by remember(movie.id) { mutableStateOf(false) }
     LaunchedEffect(reading) {
@@ -272,6 +280,7 @@ internal fun TvDetailColumn(
         Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { event ->
+                if (!live) return@onPreviewKeyEvent false
                 if (event.key == Key.Back || event.key == Key.Escape) {
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                     val now = android.os.SystemClock.elapsedRealtime()
@@ -380,7 +389,8 @@ internal fun TvDetailColumn(
                 up = FocusRequester.Cancel,
                 down = FocusRequester.Cancel,
                 lead = castLead,
-                live = live,
+                live = live && rails,
+                pinned = { pin.top },
                 grab = spot.section == 2,
                 start = spot.index,
                 arm = { spot.jump[2] = it },
@@ -401,7 +411,8 @@ internal fun TvDetailColumn(
                 up = FocusRequester.Cancel,
                 down = FocusRequester.Cancel,
                 lead = similarLead,
-                live = live,
+                live = live && rails,
+                pinned = { pin.top },
                 grab = spot.section == 4,
                 start = spot.index,
                 arm = { spot.jump[4] = it },
@@ -423,7 +434,8 @@ internal fun TvDetailColumn(
                 up = FocusRequester.Cancel,
                 down = FocusRequester.Cancel,
                 lead = sequelLead,
-                live = live,
+                live = live && rails,
+                pinned = { pin.top },
                 grab = spot.section == 5,
                 start = spot.index,
                 arm = { spot.jump[5] = it },
@@ -543,6 +555,7 @@ private fun TvPeopleRow(
     down: FocusRequester,
     lead: FocusRequester,
     live: Boolean,
+    pinned: () -> Boolean,
     grab: Boolean,
     start: Int,
     arm: ((Int) -> Unit) -> Unit,
@@ -559,7 +572,7 @@ private fun TvPeopleRow(
     var riding by remember(identity) { mutableStateOf(false) }
     SideEffect {
         arm { raw ->
-            if (people.isEmpty()) return@arm
+            if (!live || people.isEmpty()) return@arm
             val index = raw.coerceIn(0, people.lastIndex)
             focusedIndex = index
             val target = requester(index)
@@ -574,8 +587,8 @@ private fun TvPeopleRow(
             }
         }
     }
-    LaunchedEffect(grab, people.size) {
-        if (!grab || people.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(grab, people.size, live) {
+        if (!live || !grab || people.isEmpty()) return@LaunchedEffect
         val index = start.coerceIn(0, people.lastIndex)
         focusedIndex = index
         repeat(8) {
@@ -585,8 +598,8 @@ private fun TvPeopleRow(
             delay(32)
         }
     }
-    LaunchedEffect(focusedIndex, rowFocused) {
-        if (!rowFocused || people.isEmpty()) {
+    LaunchedEffect(focusedIndex, rowFocused, live) {
+        if (!live || pinned() || !rowFocused || people.isEmpty()) {
             riding = false
             return@LaunchedEffect
         }
@@ -615,14 +628,14 @@ private fun TvPeopleRow(
             Column(
                 modifier = Modifier
                     .width(CastPhoto)
+                    .onPreviewKeyEvent { if (!pinned()) false else it.type == KeyEventType.KeyDown }
                     .focusRequester(requester(index))
                     .rowMove(index, people.lastIndex, requester, listState, onReachMenu)
                     .onFocusChanged {
-                        focused = it.isFocused
-                        if (it.isFocused) {
-                            onSection(index)
-                            focusedIndex = index
-                        }
+                        focused = it.isFocused && !pinned()
+                        if (!it.isFocused || pinned()) return@onFocusChanged
+                        onSection(index)
+                        focusedIndex = index
                     }
                     .focusProperties {
                         canFocus = live
@@ -697,6 +710,7 @@ private fun TvDetailRail(
     down: FocusRequester,
     lead: FocusRequester,
     live: Boolean,
+    pinned: () -> Boolean,
     grab: Boolean,
     start: Int,
     arm: ((Int) -> Unit) -> Unit,
@@ -714,7 +728,7 @@ private fun TvDetailRail(
     var riding by remember(identity) { mutableStateOf(false) }
     SideEffect {
         arm { raw ->
-            if (movies.isEmpty()) return@arm
+            if (!live || movies.isEmpty()) return@arm
             val index = raw.coerceIn(0, movies.lastIndex)
             focusedIndex = index
             val target = requester(index)
@@ -729,8 +743,8 @@ private fun TvDetailRail(
             }
         }
     }
-    LaunchedEffect(grab, movies.size) {
-        if (!grab || movies.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(grab, movies.size, live) {
+        if (!live || !grab || movies.isEmpty()) return@LaunchedEffect
         val index = start.coerceIn(0, movies.lastIndex)
         focusedIndex = index
         repeat(8) {
@@ -740,8 +754,8 @@ private fun TvDetailRail(
             delay(32)
         }
     }
-    LaunchedEffect(focusedIndex, rowFocused) {
-        if (!rowFocused || movies.isEmpty()) {
+    LaunchedEffect(focusedIndex, rowFocused, live) {
+        if (!live || pinned() || !rowFocused || movies.isEmpty()) {
             riding = false
             return@LaunchedEffect
         }
@@ -772,14 +786,14 @@ private fun TvDetailRail(
             Column(
                 modifier = Modifier
                     .width(posterW)
+                    .onPreviewKeyEvent { if (!pinned()) false else it.type == KeyEventType.KeyDown }
                     .focusRequester(requester(index))
                     .rowMove(index, movies.lastIndex, requester, listState, onReachMenu)
                     .onFocusChanged {
-                        focused = it.isFocused
-                        if (it.isFocused) {
-                            onSection(index)
-                            focusedIndex = index
-                        }
+                        focused = it.isFocused && !pinned()
+                        if (!it.isFocused || pinned()) return@onFocusChanged
+                        onSection(index)
+                        focusedIndex = index
                     }
                     .onPreviewKeyEvent { event ->
                         val open = event.key == Key.DirectionCenter ||
