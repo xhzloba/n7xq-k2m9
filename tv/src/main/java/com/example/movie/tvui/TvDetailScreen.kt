@@ -186,8 +186,8 @@ internal fun TvDetailColumn(
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
                 if (pin.top || pin.freeze) return 0f
                 val trailing = offset + size
+                if (offset >= 0f && trailing <= containerSize) return 0f
                 val floor = containerSize - keep
-                if (offset >= 0f && trailing <= floor) return 0f
                 return trailing - floor
             }
         }
