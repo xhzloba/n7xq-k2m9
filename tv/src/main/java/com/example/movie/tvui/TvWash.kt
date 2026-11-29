@@ -55,8 +55,8 @@ internal class TvWashMotion(
         bottomLeft = bottomLeft.value,
     )
 
-    suspend fun glide(wash: PosterWash) {
-        val spec = tween<Color>(680, easing = FastOutSlowInEasing)
+    suspend fun glide(wash: PosterWash, ms: Int = 680) {
+        val spec = tween<Color>(ms, easing = FastOutSlowInEasing)
         coroutineScope {
             launch { topLeft.animateTo(wash.topLeft, spec) }
             launch { topRight.animateTo(wash.topRight, spec) }

@@ -3,6 +3,7 @@ package com.example.movie.presentation.detail
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.os.Build
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.util.Rational
@@ -163,6 +164,7 @@ internal fun RektPlayer(
     val view = LocalView.current
     val activity = view.context.hostActivity()
     val window = remember(view) { view.hostWindow(activity) }
+    val television = LocalTelevision.current
     val settingsRepository = LocalUserSettings.current
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     val delayProcessor = remember { AudioDelayProcessor() }
@@ -198,6 +200,8 @@ internal fun RektPlayer(
                 .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
                 .setAudioProcessors(arrayOf(delayProcessor))
                 .build()
+        }.apply {
+            if (television) setEnableDecoderFallback(true)
         }
         ExoPlayer.Builder(activity, renderers)
             .setTrackSelector(selector)
@@ -238,7 +242,7 @@ internal fun RektPlayer(
             current.alternateUrl != null
         ) {
             val screenHdr = activity.displaySupportsHdr()
-            val ceiling = settings.playerCodec.asCodecCeiling()
+            val ceiling = settings.playerCodec.asCodecCeiling().tvSafe(television)
             val picked = withContext(Dispatchers.IO) { current.preferPlayableManifest(screenHdr, ceiling) }
             codecPick = if (ceiling == CodecCeiling.Auto) {
                 null
@@ -331,19 +335,19 @@ internal fun RektPlayer(
     follow.episodes = playback.episodes
     follow.codec = codecPick
     follow.displayHdr = activity.displaySupportsHdr()
-    follow.ceiling = settings.playerCodec.asCodecCeiling()
+    follow.ceiling = settings.playerCodec.asCodecCeiling().tvSafe(television)
     follow.stream = current
     follow.season = episode?.season
     follow.episode = episode?.episode
     follow.emit = onProgress
     val haze = rememberHazeState()
-    val television = LocalTelevision.current
     val turn = LocalPlayerTurn.current
     DisposableEffect(activity, window) {
         if (turn) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         val previous = window.attributes.screenBrightness
-        val previousCutout = window.attributes.layoutInDisplayCutoutMode
-        val previousColor = window.colorMode
+        val cutoutOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        val previousCutout = if (cutoutOk) window.attributes.layoutInDisplayCutoutMode else 0
+        val previousColor = runCatching { window.colorMode }.getOrDefault(ActivityInfo.COLOR_MODE_DEFAULT)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowCompat.getInsetsController(window, view)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -358,18 +362,21 @@ internal fun RektPlayer(
                 controller.show(WindowInsetsCompat.Type.systemBars())
             }
             activity.removeOnPictureInPictureModeChangedListener(pipListener)
-            window.colorMode = previousColor
+            runCatching { window.colorMode = previousColor }
             window.attributes = window.attributes.apply {
                 screenBrightness = previous
-                layoutInDisplayCutoutMode = previousCutout
+                if (cutoutOk) layoutInDisplayCutoutMode = previousCutout
             }
         }
     }
     LaunchedEffect(hdr) {
-        window.colorMode = if (hdr && activity.displaySupportsHdr()) {
-            ActivityInfo.COLOR_MODE_HDR
-        } else {
-            ActivityInfo.COLOR_MODE_DEFAULT
+        if (television) return@LaunchedEffect
+        runCatching {
+            window.colorMode = if (hdr && activity.displaySupportsHdr()) {
+                ActivityInfo.COLOR_MODE_HDR
+            } else {
+                ActivityInfo.COLOR_MODE_DEFAULT
+            }
         }
     }
     LaunchedEffect(current.url) {
@@ -379,6 +386,7 @@ internal fun RektPlayer(
         if (!qualityPinned) player.preferVideoRange(hdr, activity.displaySupportsHdr())
     }
     LaunchedEffect(underCamera) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return@LaunchedEffect
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = if (underCamera) {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -665,7 +673,7 @@ internal fun RektPlayer(
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(haze)
+                .then(if (television) Modifier else Modifier.hazeSource(haze))
                 .then(
                     if (underCamera) Modifier else Modifier.windowInsetsPadding(WindowInsets.displayCutout),
                 ),
@@ -968,6 +976,10 @@ private fun String.asCodecCeiling(): CodecCeiling = when (this) {
     else -> CodecCeiling.Auto
 }
 
+/** На телевизоре Auto не открывает AV1/VP9: кривой декодер SoC роняет процесс. */
+private fun CodecCeiling.tvSafe(television: Boolean): CodecCeiling =
+    if (television && this == CodecCeiling.Auto) CodecCeiling.H264 else this
+
 private fun WatchManifest.ceilingKey(): String = when (codec) {
     WatchCodec.Av1 -> "av1"
     WatchCodec.Vp9 -> "vp9"
@@ -975,8 +987,11 @@ private fun WatchManifest.ceilingKey(): String = when (codec) {
 }
 
 private fun Activity.displaySupportsHdr(): Boolean {
-    val display = display ?: return false
-    return display.supportedModes.any { it.supportedHdrTypes.isNotEmpty() }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+    return runCatching {
+        val display = display ?: return false
+        display.supportedModes.any { it.supportedHdrTypes?.isNotEmpty() == true }
+    }.getOrDefault(false)
 }
 
 @OptIn(UnstableApi::class)
@@ -1257,18 +1272,23 @@ private fun GlassCircle(
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val glass = if (LocalTelevision.current) {
+        Modifier.background(Color.White.copy(alpha = if (lit) 0.22f else 0.14f))
+    } else {
+        Modifier.hazeEffect(
+            state = haze,
+            style = HazeDefaults.style(
+                backgroundColor = Color.White.copy(alpha = 0.14f),
+                tint = HazeTint(Color.White.copy(alpha = 0.24f)),
+                blurRadius = 24.dp,
+                noiseFactor = 0.16f,
+            ),
+        )
+    }
     Box(
         modifier
             .clip(CircleShape)
-            .hazeEffect(
-                state = haze,
-                style = HazeDefaults.style(
-                    backgroundColor = Color.White.copy(alpha = 0.14f),
-                    tint = HazeTint(Color.White.copy(alpha = 0.24f)),
-                    blurRadius = 24.dp,
-                    noiseFactor = 0.16f,
-                ),
-            )
+            .then(glass)
             .background(if (lit) Color.White.copy(alpha = 0.16f) else Color.Transparent)
             .border(0.6.dp, Color.White.copy(alpha = if (lit) 0.9f else 0.42f), CircleShape)
             .playerTarget(focus)

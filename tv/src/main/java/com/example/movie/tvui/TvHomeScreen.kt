@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -93,6 +94,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Scale
 import com.example.movie.R
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.Movie
@@ -161,14 +164,29 @@ internal fun TvHomeScreen(
         if (visible && !hold) onBrowsing(pick > 0 && activeRail?.movies?.isNotEmpty() == true)
     }
     val shown = movie ?: held
-    val neighbors = listOfNotNull(
-        activeRail?.movies?.getOrNull(pick + 1),
-        activeRail?.movies?.getOrNull(pick - 1),
-    )
+    var settled by remember { mutableStateOf(shown) }
+    var settledNeighbors by remember { mutableStateOf<List<Movie>>(emptyList()) }
+    LaunchedEffect(shown?.id) {
+        if (settled?.id == null) {
+            settled = shown
+            settledNeighbors = listOfNotNull(
+                activeRail?.movies?.getOrNull(pick + 1),
+                activeRail?.movies?.getOrNull(pick - 1),
+            )
+            return@LaunchedEffect
+        }
+        if (settled?.id == shown?.id) return@LaunchedEffect
+        delay(110)
+        settled = shown
+        settledNeighbors = listOfNotNull(
+            activeRail?.movies?.getOrNull(pick + 1),
+            activeRail?.movies?.getOrNull(pick - 1),
+        )
+    }
     val heroFacts = remember { mutableStateMapOf<String, HeroFacts>() }
     TvHeroPrefetch(
-        movie = shown,
-        neighbors = neighbors,
+        movie = settled,
+        neighbors = settledNeighbors,
         facts = heroFacts,
     )
 
@@ -180,8 +198,8 @@ internal fun TvHomeScreen(
         if (visible) backdrop.wash = wash
     }
     val cache = remember { HashMap<String, PosterWashCache>() }
-    LaunchedEffect(shown?.id, shown?.backdropUrl, shown?.posterUrl, fromFrame) {
-        val item = shown ?: return@LaunchedEffect
+    LaunchedEffect(settled?.id, settled?.backdropUrl, settled?.posterUrl, fromFrame) {
+        val item = settled ?: return@LaunchedEffect
         val url = item.washSource(fromFrame)
         val key = "${item.id}|$fromFrame|$url"
         val cached = cache[key]
@@ -192,10 +210,10 @@ internal fun TvHomeScreen(
                 cache[key] = PosterWashCache(url, wash)
             }
         } ?: return@LaunchedEffect
-        motion.glide(next)
+        motion.glide(next, 180)
     }
 
-    val frameUrl = shown?.backdropUrl?.takeIf { it.isNotBlank() } ?: shown?.posterUrl
+    val frameUrl = settled?.backdropUrl?.takeIf { it.isNotBlank() } ?: settled?.posterUrl
 
     var lastRailStep by remember { mutableLongStateOf(0L) }
     val shift = remember { Animatable(activeIndex.toFloat()) }
@@ -209,7 +227,7 @@ internal fun TvHomeScreen(
         }
         val distance = kotlin.math.abs(shift.value - activeIndex)
         if (distance < 0.01f) return@LaunchedEffect
-        val ms = (distance * 420f).toInt().coerceIn(220, 480)
+        val ms = (distance * 160f).toInt().coerceIn(120, 180)
         shift.animateTo(activeIndex.toFloat(), tween(ms, easing = FastOutSlowInEasing))
     }
 
@@ -226,7 +244,7 @@ internal fun TvHomeScreen(
                 val vertical = event.key == Key.DirectionDown || event.key == Key.DirectionUp
                 if (vertical && native.repeatCount > 0) {
                     val now = android.os.SystemClock.uptimeMillis()
-                    if (now - lastRailStep < 180L) return@onPreviewKeyEvent true
+                    if (now - lastRailStep < 90L) return@onPreviewKeyEvent true
                 }
                 when (event.key) {
                     Key.DirectionDown -> {
@@ -252,47 +270,44 @@ internal fun TvHomeScreen(
         )
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
-        AnimatedContent(
-            targetState = frameUrl,
-            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-            contentAlignment = Alignment.TopEnd,
-            label = "backdrop",
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .width(backdropW)
-                .height(backdropH),
-        ) { url ->
-            if (!url.isNullOrBlank()) {
-                AsyncImage(
-                    model = url,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.CenterEnd,
-                    modifier = Modifier.fillMaxSize().cornerFade(),
-                )
+        val backdropRequest = remember(frameUrl) {
+            frameUrl?.let { url ->
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .size(1280, 720)
+                    .scale(Scale.FILL)
+                    .crossfade(false)
+                    .build()
             }
+        }
+        if (backdropRequest != null) {
+            AsyncImage(
+                model = backdropRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .width(backdropW)
+                    .height(backdropH)
+                    .cornerFade(),
+            )
         }
         val textW = (maxWidth * 0.50f - TvRailInset).coerceIn(240.dp, 560.dp)
         TvHeroMeta(
-            movie = shown,
+            movie = settled,
             width = textW,
             facts = heroFacts,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = TvRailInset, top = 52.dp),
         )
-        val posterH = (maxHeight * 0.40f).coerceIn(160.dp, 268.dp)
+        val posterH = (maxHeight * 0.36f).coerceIn(152.dp, 240.dp)
         val rowHeight = posterH + 50.dp + RowGap
         val stageHeight = rowHeight + TitleHeight + 6.dp + posterH * 0.16f - 26.dp
         val density = LocalDensity.current
         val rowPx = with(density) { rowHeight.toPx() }
-        val spanFrom = minOf(shift.value, activeIndex.toFloat())
-        val spanTo = maxOf(shift.value, activeIndex.toFloat())
-        val window = if (indexJump > 1) {
-            (activeIndex - 1)..(activeIndex + 1)
-        } else {
-            (spanFrom.toInt() - 1)..(spanTo.toInt() + 1)
-        }
+        val window = (activeIndex - 1)..(activeIndex + 1)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -479,16 +494,10 @@ private fun TvHeroBody(
     genreLimit: Int,
     tail: @Composable () -> Unit,
 ) {
-    val pulse = rememberInfiniteTransition(label = "hero-bone")
-    val bone by pulse.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.18f,
-        animationSpec = infiniteRepeatable(tween(680), RepeatMode.Reverse),
-        label = "hero-bone-alpha",
-    )
     val logo = facts?.logo ?: movie.logoUrl
     val overview = facts?.overview?.takeIf { it.isNotBlank() } ?: movie.overview
     val waiting = facts == null
+    val bone = if (waiting) pulsingBone() else 0.12f
     val runtime = facts?.runtime
     var logoFailed by remember(movie.id, logo) { mutableStateOf(logo.isNullOrBlank()) }
     Column(Modifier.width(width)) {
@@ -503,7 +512,6 @@ private fun TvHeroBody(
                 width = width,
                 height = logoHeight,
                 maxWidth = logoMax,
-                bone = bone,
                 onFailed = { logoFailed = true },
             )
         }
@@ -623,6 +631,18 @@ private fun TvHeroSkeleton(width: Dp, overviewLines: Int) {
 }
 
 @Composable
+private fun pulsingBone(): Float {
+    val pulse = rememberInfiniteTransition(label = "hero-bone")
+    val bone by pulse.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.18f,
+        animationSpec = infiniteRepeatable(tween(680), RepeatMode.Reverse),
+        label = "hero-bone-alpha",
+    )
+    return bone
+}
+
+@Composable
 private fun Bone(modifier: Modifier, alpha: Float) {
     Box(
         modifier
@@ -652,10 +672,10 @@ private fun TvLogo(
     width: Dp,
     height: Dp,
     maxWidth: Dp,
-    bone: Float,
     onFailed: () -> Unit,
 ) {
     var ready by remember(logoUrl) { mutableStateOf(false) }
+    val bone = if (ready) 0f else pulsingBone()
     Box(
         modifier = Modifier
             .height(height)
@@ -665,7 +685,10 @@ private fun TvLogo(
     ) {
         if (!ready) Bone(Modifier.width(200.dp).height(34.dp), bone)
         AsyncImage(
-            model = logoUrl,
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(logoUrl)
+                .crossfade(false)
+                .build(),
             contentDescription = title,
             contentScale = ContentScale.Fit,
             alignment = Alignment.CenterStart,
@@ -757,7 +780,15 @@ private fun TvRailRow(
         wasActive = true
         val parked = listState.firstVisibleItemIndex == selected
         if (enter && parked) return@LaunchedEffect
-        listState.animateScrollToItem(selected)
+        val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selected }
+        if (visible == null) {
+            listState.scrollToItem(selected)
+            return@LaunchedEffect
+        }
+        val delta = visible.offset - listState.layoutInfo.beforeContentPadding
+        if (delta != 0) {
+            listState.animateScrollBy(delta.toFloat(), tween(110, easing = FastOutSlowInEasing))
+        }
     }
     Column(modifier.fillMaxWidth()) {
         Text(
@@ -821,6 +852,9 @@ private fun TvRailRow(
             }
         } else {
             val posterW = posterHeight * 0.68f
+            val context = LocalContext.current
+            val posterPxW = with(LocalDensity.current) { posterW.roundToPx() }
+            val posterPxH = with(LocalDensity.current) { posterHeight.roundToPx() }
             CompositionLocalProvider(LocalBringIntoViewSpec provides StillPoster) {
             LazyRow(
                 state = listState,
@@ -908,7 +942,11 @@ private fun TvRailRow(
                         var missing by remember(item.id, cover) { mutableStateOf(cover == null) }
                         if (!missing) {
                             AsyncImage(
-                                model = cover,
+                                model = ImageRequest.Builder(context)
+                                    .data(cover)
+                                    .size(posterPxW, posterPxH)
+                                    .crossfade(false)
+                                    .build(),
                                 contentDescription = stringResource(R.string.poster_content_description, item.title),
                                 contentScale = ContentScale.Crop,
                                 onError = { missing = true },
@@ -1035,7 +1073,9 @@ internal fun TvDetailPage(
         if (resolving || watchUrl != null) return
         scope.launch {
             resolving = true
-            val franchise = container.loadFranchise(movie.id, movie.title, movie.year)
+            val franchise = runCatching {
+                container.loadFranchise(movie.id, movie.title, movie.year)
+            }.getOrNull()
             resolving = false
             val id = franchise?.watchId ?: return@launch
             watchUrl = resumeWatchUrl(id, null, null)

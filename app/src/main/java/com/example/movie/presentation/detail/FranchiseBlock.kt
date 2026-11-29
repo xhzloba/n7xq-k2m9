@@ -436,10 +436,12 @@ private fun EmbedPlayer(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
-                TrailerHost(context, url, direct, allowedHostSuffix).also { host[0] = it }
+                runCatching {
+                    TrailerHost(context, url, direct, allowedHostSuffix).also { host[0] = it }
+                }.getOrElse { FrameLayout(context) }
             },
             onRelease = {
-                it.release()
+                (it as? TrailerHost)?.release()
                 host[0] = null
             },
         )
