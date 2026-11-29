@@ -7,6 +7,30 @@ import org.junit.Test
 
 class PlaylistRewriteTest {
     @Test
+    fun keepsNamedDashAudioAndFallsBackToIndex() {
+        val xml = """
+            <MPD>
+              <AdaptationSet mimeType="video/mp4"><Representation height="1080"/></AdaptationSet>
+              <AdaptationSet mimeType="audio/mp4"><Label>LostFilm</Label><Representation id="a"/></AdaptationSet>
+              <AdaptationSet mimeType="audio/mp4"><Label>HDRezka</Label><Representation id="b"/></AdaptationSet>
+            </MPD>
+        """.trimIndent()
+        val named = narrowDashAudio(xml, 0, "HDRezka")
+        assertTrue(named.contains("HDRezka"))
+        assertTrue(named.contains("video/mp4"))
+        assertFalse(named.contains("LostFilm"))
+        val indexed = narrowDashAudio(xml, 1, "нет такой")
+        assertTrue(indexed.contains("HDRezka"))
+        assertFalse(indexed.contains("LostFilm"))
+        val single = """
+            <MPD>
+              <AdaptationSet mimeType="audio/mp4"><Label>LostFilm</Label><Representation id="a"/></AdaptationSet>
+            </MPD>
+        """.trimIndent()
+        assertEquals(single, narrowDashAudio(single, 1, "HDRezka"))
+    }
+
+    @Test
     fun rewritesHlsVariantsAndKey() {
         val text = """
             #EXTM3U

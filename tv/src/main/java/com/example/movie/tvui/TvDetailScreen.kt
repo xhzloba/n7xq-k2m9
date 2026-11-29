@@ -112,7 +112,7 @@ internal fun TvDetailColumn(
     spot: DetailSpot,
     live: Boolean = true,
     onLoaded: (MovieDetail) -> Unit,
-    header: @Composable (Modifier, MovieDetail?, TvTorrentAction) -> Unit,
+    header: @Composable (Modifier, MovieDetail?, TvTorrentAction, TvWatchAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val container = LocalAppContainer.current
@@ -171,6 +171,7 @@ internal fun TvDetailColumn(
     val sequelLead = remember { FocusRequester() }
     var reading by remember(movie.id) { mutableStateOf(false) }
     var torrents by remember(movie.id) { mutableStateOf(false) }
+    var online by remember(movie.id) { mutableStateOf(false) }
     var action by remember(movie.id) { mutableIntStateOf(0) }
     var section by remember(movie.id) { mutableIntStateOf(spot.section) }
     var lastStep by remember { mutableLongStateOf(0L) }
@@ -200,6 +201,10 @@ internal fun TvDetailColumn(
         if (now - backGuard[0] < 400L) return@BackHandler
         backGuard[0] = now
         when {
+            online -> view.post {
+                runCatching { watch.requestFocus() }
+                online = false
+            }
             torrents -> view.post {
                 runCatching { torrent.requestFocus() }
                 torrents = false
@@ -209,7 +214,7 @@ internal fun TvDetailColumn(
         }
     }
     LaunchedEffect(movie.id, visible, detail, cast.size, similar.size, sequels.size) {
-        if (!visible || menuFocused || torrents) return@LaunchedEffect
+        if (!visible || menuFocused || torrents || online) return@LaunchedEffect
         val place = spot.section
         val rowReady = when (place) {
             2 -> cast.isNotEmpty()
@@ -271,7 +276,7 @@ internal fun TvDetailColumn(
         }
         rails = true
         delay(48)
-        if (section == 0 && pin.top && !torrents) {
+        if (section == 0 && pin.top && !torrents && !online) {
             runCatching { if (action == 1) torrent.requestFocus() else watch.requestFocus() }
         }
     }
@@ -282,6 +287,17 @@ internal fun TvDetailColumn(
         if (!closing) return@LaunchedEffect
         repeat(8) {
             val moved = runCatching { overviewLead.requestFocus() }
+            if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
+            delay(32)
+        }
+    }
+    var wasOnline by remember(movie.id) { mutableStateOf(false) }
+    LaunchedEffect(online) {
+        val closing = wasOnline && !online
+        wasOnline = online
+        if (!closing) return@LaunchedEffect
+        repeat(8) {
+            val moved = runCatching { watch.requestFocus() }
             if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
             delay(32)
         }
@@ -310,6 +326,10 @@ internal fun TvDetailColumn(
                     if (now - backGuard[0] < 400L) return@onPreviewKeyEvent true
                     backGuard[0] = now
                     when {
+                        online -> view.post {
+                            runCatching { watch.requestFocus() }
+                            online = false
+                        }
                         torrents -> view.post {
                             runCatching { torrent.requestFocus() }
                             torrents = false
@@ -319,17 +339,19 @@ internal fun TvDetailColumn(
                     }
                     return@onPreviewKeyEvent true
                 }
-                if (torrents && event.key == Key.DirectionLeft) {
+                if ((online || torrents) && event.key == Key.DirectionLeft) {
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                     val native = event.nativeKeyEvent
                     if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                    val lead = if (online) watch else torrent
                     view.post {
-                        runCatching { torrent.requestFocus() }
+                        runCatching { lead.requestFocus() }
+                        online = false
                         torrents = false
                     }
                     return@onPreviewKeyEvent true
                 }
-                if (torrents) return@onPreviewKeyEvent true
+                if (online || torrents) return@onPreviewKeyEvent true
                 if (reading) return@onPreviewKeyEvent false
                 val vertical = event.key == Key.DirectionDown || event.key == Key.DirectionUp
                 val open = event.key == Key.DirectionCenter ||
@@ -437,7 +459,17 @@ internal fun TvDetailColumn(
                         right = FocusRequester.Cancel
                     },
                 open = torrents,
-                onOpen = { torrents = true },
+                onOpen = {
+                    online = false
+                    torrents = true
+                },
+            ),
+            TvWatchAction(
+                open = online,
+                onOpen = {
+                    torrents = false
+                    online = true
+                },
             ),
         )
         }
@@ -536,6 +568,12 @@ internal fun TvDetailColumn(
                 torrents = false
             }
         }
+        if (visible && online) {
+            TvWatchPlate(movie.id, movie.title, movie.year) {
+                runCatching { watch.requestFocus() }
+                online = false
+            }
+        }
     }
 }
 
@@ -593,13 +631,17 @@ private fun TvScoreBlend(percent: Int) {
 }
 
 @Composable
-internal fun TvWatchButton(modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
+internal fun TvWatchButton(
+    modifier: Modifier = Modifier,
+    open: Boolean = false,
+    onClick: () -> Unit = {},
+) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(percent = 50)
     Row(
         modifier
             .onFocusChanged { focused = it.isFocused }
-            .border(2.dp, if (focused) Color.White else Color.Transparent, shape)
+            .border(2.dp, if (focused || open) Color.White else Color.Transparent, shape)
             .padding(3.dp)
             .clip(shape)
             .background(Color.White)

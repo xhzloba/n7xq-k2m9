@@ -100,9 +100,7 @@ import coil.size.Scale
 import com.example.movie.R
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.Movie
-import com.example.movie.presentation.detail.WatchPlayer
 import com.example.movie.presentation.detail.drawPlexWash
-import com.example.movie.presentation.detail.resumeWatchUrl
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.ui.theme.PosterShape
@@ -1058,31 +1056,13 @@ internal fun TvDetailPage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val container = LocalAppContainer.current
-    val scope = rememberCoroutineScope()
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val fromFrame = settings.plexBackdrop
     val motion = remember(movie.id) {
         if (seedWash) TvWashMotion(backdrop.wash) else TvWashMotion()
     }
     val wash = motion.current()
-    var watchUrl by remember(movie.id) { mutableStateOf<String?>(null) }
-    var resolving by remember(movie.id) { mutableStateOf(false) }
-    val watching = resolving || watchUrl != null
-    LaunchedEffect(watching) { onWatching(watching) }
     DisposableEffect(Unit) { onDispose { onWatching(false) } }
-    fun startWatch() {
-        if (resolving || watchUrl != null) return
-        scope.launch {
-            resolving = true
-            val franchise = runCatching {
-                container.loadFranchise(movie.id, movie.title, movie.year)
-            }.getOrNull()
-            resolving = false
-            val id = franchise?.watchId ?: return@launch
-            watchUrl = resumeWatchUrl(id, null, null)
-        }
-    }
     val facts = remember { mutableStateMapOf<String, HeroFacts>() }
     LaunchedEffect(movie.id, movie.backdropUrl, movie.posterUrl, fromFrame) {
         val next = movie.extractTvWash(context, fromFrame) ?: return@LaunchedEffect
@@ -1124,7 +1104,6 @@ internal fun TvDetailPage(
             onClose = onClose,
             backGuard = backGuard,
             spot = spot,
-            live = !watching,
             onLoaded = { loaded ->
                 facts[movie.id] = HeroFacts(
                     runtime = loaded.runtimeMinutes,
@@ -1132,7 +1111,7 @@ internal fun TvDetailPage(
                     overview = loaded.overview.ifBlank { movie.overview },
                 )
             },
-            header = { button, card, torrent ->
+            header = { button, card, torrent, watch ->
                 val imdb = card?.ratingImdb ?: movie.ratingImdb
                 val kp = card?.ratingKp ?: movie.ratingKp
                 TvHeroMeta(
@@ -1154,7 +1133,7 @@ internal fun TvDetailPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            TvWatchButton(button, onClick = ::startWatch)
+                            TvWatchButton(button, open = watch.open, onClick = watch.onOpen)
                             TvTorrentButton(
                                 modifier = torrent.focus,
                                 open = torrent.open,
@@ -1166,35 +1145,5 @@ internal fun TvDetailPage(
             },
             modifier = Modifier.fillMaxSize(),
         )
-        if (resolving || watchUrl != null) {
-            BackHandler {
-                backGuard[0] = android.os.SystemClock.elapsedRealtime()
-                resolving = false
-                watchUrl = null
-            }
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black),
-            ) {
-                val url = watchUrl
-                if (url == null) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                } else {
-                    WatchPlayer(
-                        url = url,
-                        title = movie.title,
-                        logoUrl = facts[movie.id]?.logo ?: movie.logoUrl,
-                        onDismiss = {
-                            backGuard[0] = android.os.SystemClock.elapsedRealtime()
-                            watchUrl = null
-                        },
-                    )
-                }
-            }
-        }
     }
 }

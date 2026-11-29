@@ -184,7 +184,7 @@ internal class CastProxy(
                 val text = response.body?.string().orEmpty()
                 val bytes = if (playlist == "dash") {
                     val (xml, base) = rewriteDash(
-                        narrowDash(text, qualityHeight),
+                        narrowDashAudio(narrowDash(text, qualityHeight), audioIndex, audioName),
                         remote,
                         "$origin/b/$token/",
                         ::localFor,

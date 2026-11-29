@@ -525,7 +525,7 @@ private fun TorrentRow(
     }
 }
 
-private fun Modifier.plateArrows(
+internal fun Modifier.plateArrows(
     onLeft: () -> Unit,
     onRight: (() -> Unit)? = null,
     onUp: (() -> Unit)? = null,
@@ -549,7 +549,7 @@ private fun Modifier.plateArrows(
     true
 }
 
-private fun Modifier.lockFocus(enabled: Boolean = true): Modifier = focusProperties {
+internal fun Modifier.lockFocus(enabled: Boolean = true): Modifier = focusProperties {
     canFocus = enabled
     left = FocusRequester.Cancel
     right = FocusRequester.Cancel

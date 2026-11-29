@@ -199,6 +199,35 @@ private val adaptationSet = Regex(
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
 )
 
+internal fun narrowDashAudio(xml: String, index: Int, name: String?): String {
+    val sets = adaptationSet.findAll(xml).toList()
+    val audio = sets.filter { it.value.isDashAudio() }
+    if (audio.size < 2) return xml
+    val wanted = name?.trim().orEmpty()
+    val byName = if (wanted.isEmpty()) {
+        null
+    } else {
+        audio.firstOrNull { set ->
+            dashLabel.find(set.value)?.groupValues?.get(1)?.trim()?.equals(wanted, ignoreCase = true) == true
+        }
+    }
+    val chosen = byName ?: audio.getOrNull(index.coerceIn(0, audio.lastIndex)) ?: return xml
+    return audio.asReversed().fold(xml) { current, set ->
+        if (set.range == chosen.range) current else current.removeRange(set.range)
+    }
+}
+
+private fun String.isDashAudio(): Boolean {
+    val head = substringBefore('>').lowercase()
+    if ("video/" in head && "audio/" !in head) return false
+    if ("audio/" in head || "contenttype=\"audio\"" in head || "contenttype='audio'" in head) return true
+    val codecs = Regex("""codecs\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        .find(head)?.groupValues?.get(1)?.lowercase().orEmpty()
+    return codecs.startsWith("mp4a") || codecs.startsWith("ac-3") || codecs.startsWith("ec-3") || codecs.startsWith("opus")
+}
+
+private val dashLabel = Regex("""<Label[^>]*>(.*?)</Label>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
 private fun pickAudio(lines: List<String>, name: String?, index: Int): String? {
     if (lines.isEmpty()) return null
     val wanted = name?.trim().orEmpty()

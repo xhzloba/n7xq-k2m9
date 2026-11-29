@@ -41,6 +41,10 @@
     <string name="tv_torrents_open">Открыть торрент</string>
     <string name="tv_torrents_copied">Magnet скопирован</string>
     <string name="tv_torrents_unavailable">Нет приложения для magnet</string>
+    <string name="tv_watch_error">Не удалось открыть поток</string>
+    <string name="tv_watch_no_player">Нет плеера для этого потока</string>
+    <string name="tv_watch_open">Открыть в плеере</string>
+    <string name="tv_watch_relay">Поток для внешнего плеера</string>
     <string name="play_source_title">Как смотреть</string>
     <string name="play_source_online">Онлайн просмотр</string>
     <string name="play_source_offline">Офлайн</string>
