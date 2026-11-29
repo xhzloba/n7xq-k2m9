@@ -20,6 +20,13 @@
         android:name="android.software.leanback"
         android:required="true" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="magnet" />
+        </intent>
+    </queries>
+
     <application
         android:name=".MovieApplication"
         android:allowBackup="true"

@@ -5,6 +5,7 @@ import com.example.movie.data.mapper.toDomain
 import com.example.movie.data.mapper.toFranchise
 import com.example.movie.data.mapper.toMovieDetail
 import com.example.movie.data.mapper.toShelves
+import com.example.movie.data.mapper.toTorrentOffers
 import com.example.movie.data.remote.FranchiseApi
 import com.example.movie.data.remote.VokinoApi
 import com.example.movie.data.remote.VokinoSlots
@@ -18,6 +19,7 @@ import com.example.movie.domain.model.Movie
 import com.example.movie.domain.model.MovieDetail
 import com.example.movie.domain.model.MoviePage
 import com.example.movie.domain.model.Shelf
+import com.example.movie.domain.model.TorrentOffer
 import com.example.movie.domain.model.WatchCheck
 import com.example.movie.domain.repository.MovieRepository
 import kotlinx.coroutines.CancellationException
@@ -109,6 +111,10 @@ internal class MovieRepositoryImpl(
         val response = api.view(id, token)
         response.error.throwIfLimited()
         response.toMovieDetail()
+    }
+
+    override suspend fun torrents(id: String): Result<List<TorrentOffer>> = runApi {
+        api.torrents(id, sort = "seed_desc", token = token).channels.toTorrentOffers()
     }
 
     override suspend fun franchise(id: String, title: String?, year: Int?): Franchise? =

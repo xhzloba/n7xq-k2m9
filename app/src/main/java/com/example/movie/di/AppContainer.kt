@@ -24,6 +24,7 @@ import com.example.movie.data.update.ApkUpdateInstaller
 import com.example.movie.data.update.GithubUpdateRepository
 import com.example.movie.AppForeground
 import com.example.movie.domain.model.Franchise
+import com.example.movie.domain.model.TorrentOffer
 import com.example.movie.domain.model.WatchCheck
 import com.example.movie.presentation.alerts.ReleaseNotifier
 import com.example.movie.presentation.alerts.ReleaseWatchReceiver
@@ -99,6 +100,8 @@ class AppContainer(context: Context) {
     val searchMovies: SearchMoviesUseCase = SearchMoviesUseCase(movieRepository)
 
     val getMovieDetail: GetMovieDetailUseCase = GetMovieDetailUseCase(movieRepository)
+
+    val loadTorrents: suspend (String) -> Result<List<TorrentOffer>> = movieRepository::torrents
 
     val loadFranchise: suspend (String, String?, Int?) -> Franchise? = { id, title, year ->
         movieRepository.franchise(id, title, year)

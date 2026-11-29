@@ -3,6 +3,7 @@ package com.example.movie.data.remote
 import com.example.movie.data.remote.dto.CatalogResponseDto
 import com.example.movie.data.remote.dto.MainResponseDto
 import com.example.movie.data.remote.dto.TimelineDto
+import com.example.movie.data.remote.dto.TorrentsResponseDto
 import com.example.movie.data.remote.dto.ViewResponseDto
 import retrofit2.http.GET
 import retrofit2.http.Path
@@ -40,6 +41,13 @@ internal interface VokinoApi {
         @Path("id") id: String,
         @Query("token") token: String,
     ): ViewResponseDto
+
+    @GET("v2/torrents/{id}")
+    suspend fun torrents(
+        @Path("id") id: String,
+        @Query("sort") sort: String,
+        @Query("token") token: String,
+    ): TorrentsResponseDto
 
     @GET("v2/timeline/watch")
     suspend fun timeline(

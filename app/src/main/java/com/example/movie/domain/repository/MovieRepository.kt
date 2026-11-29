@@ -6,6 +6,7 @@ import com.example.movie.domain.model.Movie
 import com.example.movie.domain.model.MovieDetail
 import com.example.movie.domain.model.MoviePage
 import com.example.movie.domain.model.Shelf
+import com.example.movie.domain.model.TorrentOffer
 import com.example.movie.domain.model.WatchCheck
 
 interface MovieRepository {
@@ -31,6 +32,8 @@ interface MovieRepository {
     suspend fun search(name: String, page: Int = 1): Result<MoviePage>
 
     suspend fun getMovie(id: String, background: Boolean = false): Result<MovieDetail>
+
+    suspend fun torrents(id: String): Result<List<TorrentOffer>>
 
     suspend fun franchise(id: String, title: String? = null, year: Int? = null): Franchise?
 

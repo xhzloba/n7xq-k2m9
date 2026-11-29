@@ -112,7 +112,7 @@ internal fun TvDetailColumn(
     spot: DetailSpot,
     live: Boolean = true,
     onLoaded: (MovieDetail) -> Unit,
-    header: @Composable (Modifier, MovieDetail?) -> Unit,
+    header: @Composable (Modifier, MovieDetail?, TvTorrentAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val container = LocalAppContainer.current
@@ -164,11 +164,14 @@ internal fun TvDetailColumn(
         .substringBefore(',')
         .trim()
     val watch = remember { FocusRequester() }
+    val torrent = remember { FocusRequester() }
     val overviewLead = remember { FocusRequester() }
     val castLead = remember { FocusRequester() }
     val similarLead = remember { FocusRequester() }
     val sequelLead = remember { FocusRequester() }
     var reading by remember(movie.id) { mutableStateOf(false) }
+    var torrents by remember(movie.id) { mutableStateOf(false) }
+    var action by remember(movie.id) { mutableIntStateOf(0) }
     var section by remember(movie.id) { mutableIntStateOf(spot.section) }
     var lastStep by remember { mutableLongStateOf(0L) }
     val stops = buildList {
@@ -196,10 +199,17 @@ internal fun TvDetailColumn(
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - backGuard[0] < 400L) return@BackHandler
         backGuard[0] = now
-        if (reading) view.post { reading = false } else view.post { onClose() }
+        when {
+            torrents -> view.post {
+                runCatching { torrent.requestFocus() }
+                torrents = false
+            }
+            reading -> view.post { reading = false }
+            else -> view.post { onClose() }
+        }
     }
     LaunchedEffect(movie.id, visible, detail, cast.size, similar.size, sequels.size) {
-        if (!visible || menuFocused) return@LaunchedEffect
+        if (!visible || menuFocused || torrents) return@LaunchedEffect
         val place = spot.section
         val rowReady = when (place) {
             2 -> cast.isNotEmpty()
@@ -261,7 +271,9 @@ internal fun TvDetailColumn(
         }
         rails = true
         delay(48)
-        if (section == 0 && pin.top) runCatching { watch.requestFocus() }
+        if (section == 0 && pin.top && !torrents) {
+            runCatching { if (action == 1) torrent.requestFocus() else watch.requestFocus() }
+        }
     }
     var wasReading by remember(movie.id) { mutableStateOf(false) }
     LaunchedEffect(reading) {
@@ -270,6 +282,17 @@ internal fun TvDetailColumn(
         if (!closing) return@LaunchedEffect
         repeat(8) {
             val moved = runCatching { overviewLead.requestFocus() }
+            if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
+            delay(32)
+        }
+    }
+    var wasTorrents by remember(movie.id) { mutableStateOf(false) }
+    LaunchedEffect(torrents) {
+        val closing = wasTorrents && !torrents
+        wasTorrents = torrents
+        if (!closing) return@LaunchedEffect
+        repeat(8) {
+            val moved = runCatching { torrent.requestFocus() }
             if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
             delay(32)
         }
@@ -286,9 +309,27 @@ internal fun TvDetailColumn(
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (now - backGuard[0] < 400L) return@onPreviewKeyEvent true
                     backGuard[0] = now
-                    if (reading) view.post { reading = false } else view.post { onClose() }
+                    when {
+                        torrents -> view.post {
+                            runCatching { torrent.requestFocus() }
+                            torrents = false
+                        }
+                        reading -> view.post { reading = false }
+                        else -> view.post { onClose() }
+                    }
                     return@onPreviewKeyEvent true
                 }
+                if (torrents && event.key == Key.DirectionLeft) {
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                    val native = event.nativeKeyEvent
+                    if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                    view.post {
+                        runCatching { torrent.requestFocus() }
+                        torrents = false
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (torrents) return@onPreviewKeyEvent true
                 if (reading) return@onPreviewKeyEvent false
                 val vertical = event.key == Key.DirectionDown || event.key == Key.DirectionUp
                 val open = event.key == Key.DirectionCenter ||
@@ -313,7 +354,11 @@ internal fun TvDetailColumn(
                 pin.freeze = false
                 if (next.first == 0 || (next.first == 1 && step < 0)) {
                     pin.top = true
-                    val lead = if (next.first == 0) watch else overviewLead
+                    val lead = when {
+                        next.first != 0 -> overviewLead
+                        action == 1 -> torrent
+                        else -> watch
+                    }
                     scope.launch {
                         scroll.animateScrollTo(0)
                         val landed = runCatching { lead.requestFocus() }.getOrNull() == true
@@ -351,6 +396,7 @@ internal fun TvDetailColumn(
                 }
                 .onFocusChanged {
                     if (!it.isFocused || pin.freeze) return@onFocusChanged
+                    action = 0
                     section = 0
                     spot.section = 0
                     pin.top = true
@@ -361,8 +407,38 @@ internal fun TvDetailColumn(
                     up = FocusRequester.Cancel
                     down = FocusRequester.Cancel
                     left = FocusRequester.Cancel
+                    right = torrent
                 },
             loaded,
+            TvTorrentAction(
+                focus = Modifier
+                    .focusRequester(torrent)
+                    .onPreviewKeyEvent { event ->
+                        if (event.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                        val native = event.nativeKeyEvent
+                        if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                        runCatching { watch.requestFocus() }
+                        true
+                    }
+                    .onFocusChanged {
+                        if (!it.isFocused || pin.freeze) return@onFocusChanged
+                        action = 1
+                        section = 0
+                        spot.section = 0
+                        pin.top = true
+                        scope.launch { scroll.animateScrollTo(0) }
+                    }
+                    .focusProperties {
+                        canFocus = live
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                        left = watch
+                        right = FocusRequester.Cancel
+                    },
+                open = torrents,
+                onOpen = { torrents = true },
+            ),
         )
         }
         if (overview.isNotBlank() || director.isNotBlank()) {
@@ -453,6 +529,12 @@ internal fun TvDetailColumn(
     }
         if (reading && overview.isNotBlank()) {
             TvOverviewPlate(overview) { reading = false }
+        }
+        if (visible && torrents) {
+            TvTorrentsPlate(movie.id, movie.title) {
+                runCatching { torrent.requestFocus() }
+                torrents = false
+            }
         }
     }
 }

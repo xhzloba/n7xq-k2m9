@@ -1132,7 +1132,7 @@ internal fun TvDetailPage(
                     overview = loaded.overview.ifBlank { movie.overview },
                 )
             },
-            header = { button, card ->
+            header = { button, card, torrent ->
                 val imdb = card?.ratingImdb ?: movie.ratingImdb
                 val kp = card?.ratingKp ?: movie.ratingKp
                 TvHeroMeta(
@@ -1150,7 +1150,17 @@ internal fun TvDetailPage(
                             TvScoreRow(imdb, kp)
                         }
                         Spacer(Modifier.height(20.dp))
-                        TvWatchButton(button, onClick = ::startWatch)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TvWatchButton(button, onClick = ::startWatch)
+                            TvTorrentButton(
+                                modifier = torrent.focus,
+                                open = torrent.open,
+                                onClick = torrent.onOpen,
+                            )
+                        }
                     },
                 )
             },
