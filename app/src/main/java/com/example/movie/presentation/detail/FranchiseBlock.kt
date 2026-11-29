@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import com.example.movie.presentation.tv.LocalTelevision
 import com.example.movie.presentation.tv.remoteEntry
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -391,16 +392,31 @@ internal fun WatchPlayer(
 ) {
     var playback by remember(url) { mutableStateOf<WatchPlayback?>(null) }
     var embed by remember(url) { mutableStateOf(false) }
+    var failed by remember(url) { mutableStateOf(false) }
+    val television = LocalTelevision.current
     val start = remember(url) { startPositionMs }
     Box(Modifier.fillMaxSize().remoteEntry()) {
     LaunchedEffect(url) {
         val resolved = withContext(Dispatchers.IO) {
             runCatching { fetchLiftWatch(url) }.getOrNull()
         }
-        if (resolved == null) embed = true else playback = resolved
+        when {
+            resolved != null -> playback = resolved
+            television -> failed = true
+            else -> embed = true
+        }
     }
     val direct = playback
     when {
+        failed -> {
+            BackHandler(onBack = onDismiss)
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = stringResource(R.string.player_open_failed), color = Color.White)
+            }
+        }
         embed -> EmbedPlayer(url = url, direct = true, allowedHostSuffix = null, onDismiss = onDismiss)
         direct != null -> RektPlayer(
             playback = direct,

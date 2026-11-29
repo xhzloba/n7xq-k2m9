@@ -54,6 +54,7 @@
     <string name="library_alerts">Уведомления</string>
     <string name="library_alerts_empty">Здесь фильмы и сериалы, на которые нажали «Уведомить о выходе» или колокольчик.</string>
     <string name="watch_resume">Продолжить</string>
+    <string name="player_open_failed">Не удалось открыть воспроизведение</string>
     <string name="player_settings">Настройки</string>
     <string name="player_episodes">Серии</string>
     <string name="player_episode">Сезон %1$d · Серия %2$d</string>

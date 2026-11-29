@@ -3,6 +3,7 @@ package com.example.movie.tvui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -193,10 +194,6 @@ internal fun TvHomeScreen(
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val fromFrame = settings.plexBackdrop
     val motion = remember { TvWashMotion() }
-    val wash = motion.current()
-    SideEffect {
-        if (visible) backdrop.wash = wash
-    }
     val cache = remember { HashMap<String, PosterWashCache>() }
     LaunchedEffect(settled?.id, settled?.backdropUrl, settled?.posterUrl, fromFrame) {
         val item = settled ?: return@LaunchedEffect
@@ -210,7 +207,7 @@ internal fun TvHomeScreen(
                 cache[key] = PosterWashCache(url, wash)
             }
         } ?: return@LaunchedEffect
-        motion.glide(next, 180)
+        motion.glide(next, 760, EaseInOut)
     }
 
     val frameUrl = settled?.backdropUrl?.takeIf { it.isNotBlank() } ?: settled?.posterUrl
@@ -263,11 +260,7 @@ internal fun TvHomeScreen(
                 }
             },
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .drawBehind { drawPlexWash(wash, 1f) },
-        )
+        TvWashLayer(motion, backdrop, visible)
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
         val backdropRequest = remember(frameUrl) {
@@ -342,6 +335,15 @@ internal fun TvHomeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun TvWashLayer(motion: TvWashMotion, backdrop: TvBackdrop, visible: Boolean) {
+    val wash = motion.current()
+    SideEffect {
+        if (visible) backdrop.wash = wash
+    }
+    Box(Modifier.fillMaxSize().drawBehind { drawPlexWash(wash, 1f) })
 }
 
 private class PosterWashCache(

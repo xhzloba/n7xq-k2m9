@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.Animatable
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -55,8 +56,8 @@ internal class TvWashMotion(
         bottomLeft = bottomLeft.value,
     )
 
-    suspend fun glide(wash: PosterWash, ms: Int = 680) {
-        val spec = tween<Color>(ms, easing = FastOutSlowInEasing)
+    suspend fun glide(wash: PosterWash, ms: Int = 680, easing: Easing = FastOutSlowInEasing) {
+        val spec = tween<Color>(ms, easing = easing)
         coroutineScope {
             launch { topLeft.animateTo(wash.topLeft, spec) }
             launch { topRight.animateTo(wash.topRight, spec) }

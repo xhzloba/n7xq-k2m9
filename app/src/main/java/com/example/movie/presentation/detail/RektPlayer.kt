@@ -7,6 +7,8 @@ import android.os.Build
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.util.Rational
+import android.view.LayoutInflater
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -52,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,7 +107,9 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.video.VideoDecoderOutputBufferRenderer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -175,6 +180,7 @@ internal fun RektPlayer(
         current = if (pick == null) stream.copy(manifestPicked = false) else stream.withCodec(pick.codec, pick.kind)
     }
     val player = remember(playback) {
+        runCatching {
         val source = MediaCache.readSource(activity)
         val selector = DefaultTrackSelector(activity).apply {
             parameters = buildUponParameters()
@@ -196,12 +202,20 @@ internal fun RektPlayer(
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParameters: Boolean,
             ): AudioSink = DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+                .setEnableFloatOutput(enableFloatOutput && !television)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters && !television)
                 .setAudioProcessors(arrayOf(delayProcessor))
                 .build()
         }.apply {
-            if (television) setEnableDecoderFallback(true)
+            if (television) {
+                setEnableDecoderFallback(true)
+                forceDisableMediaCodecAsynchronousQueueing()
+                setEnableAudioFloatOutput(false)
+                setEnableAudioOutputPlaybackParameters(false)
+                // Как у Lift: расширения впереди чипа. VP9 берёт libvpx, AC3/E-AC3 фильмов — FFmpeg.
+                setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                setMediaCodecSelector(TvVp9Codecs)
+            }
         }
         ExoPlayer.Builder(activity, renderers)
             .setTrackSelector(selector)
@@ -209,7 +223,18 @@ internal fun RektPlayer(
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .build()
             .apply { playWhenReady = true }
+    }.getOrNull()
+}
+if (player == null) {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        Text(
+            text = stringResource(R.string.player_open_failed),
+            color = Color.White,
+            fontSize = 18.sp,
+        )
     }
+    return
+}
     val playBuzz = rememberHaptic(HapticSlot.Play)
     val playNow = rememberUpdatedState(playBuzz)
     DisposableEffect(player, current.url) {
@@ -241,7 +266,7 @@ internal fun RektPlayer(
             !current.manifestPicked &&
             current.alternateUrl != null
         ) {
-            val screenHdr = activity.displaySupportsHdr()
+            val screenHdr = activity.displaySupportsHdr() && !television
             val ceiling = settings.playerCodec.asCodecCeiling().tvSafe(television)
             val picked = withContext(Dispatchers.IO) { current.preferPlayableManifest(screenHdr, ceiling) }
             codecPick = if (ceiling == CodecCeiling.Auto) {
@@ -285,7 +310,10 @@ internal fun RektPlayer(
                     .build(),
             )
             .build()
-        player.prepare()
+        runCatching { player.prepare() }.onFailure {
+            player.playWhenReady = false
+            return@LaunchedEffect
+        }
         player.playWhenReady = true
         val jump = held.takeIf { it > 1_000L } ?: pendingStart
         if (jump > 1_000L) {
@@ -334,7 +362,7 @@ internal fun RektPlayer(
     follow.auto = autoNext
     follow.episodes = playback.episodes
     follow.codec = codecPick
-    follow.displayHdr = activity.displaySupportsHdr()
+    follow.displayHdr = activity.displaySupportsHdr() && !television
     follow.ceiling = settings.playerCodec.asCodecCeiling().tvSafe(television)
     follow.stream = current
     follow.season = episode?.season
@@ -383,7 +411,7 @@ internal fun RektPlayer(
         qualityPinned = false
     }
     LaunchedEffect(tracks, hdr, qualityPinned) {
-        if (!qualityPinned) player.preferVideoRange(hdr, activity.displaySupportsHdr())
+        if (!qualityPinned) player.preferVideoRange(hdr && !television, activity.displaySupportsHdr() && !television)
     }
     LaunchedEffect(underCamera) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return@LaunchedEffect
@@ -670,6 +698,7 @@ internal fun RektPlayer(
                 },
             ),
     ) {
+        key(if (television) current.url else Unit) {
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
@@ -678,8 +707,19 @@ internal fun RektPlayer(
                     if (underCamera) Modifier else Modifier.windowInsetsPadding(WindowInsets.displayCutout),
                 ),
             factory = { viewContext ->
-                PlayerView(viewContext).apply {
+                // YV12 libvpx эта поверхность рисует полосами. VP9 идёт в GL-кадр Media3, чип его не видит.
+                val vp9 = television &&
+                    current.manifests.firstOrNull { it.url == current.url }?.codec == WatchCodec.Vp9
+                val view = if (vp9) {
+                    LayoutInflater.from(viewContext).inflate(R.layout.player_vp9, null) as PlayerView
+                } else {
+                    PlayerView(viewContext)
+                }
+                view.apply {
+                    if (television) setEnableComposeSurfaceSyncWorkaround(true)
                     this.player = player
+                    val surface = videoSurfaceView as? SurfaceView
+                    if (!vp9 && surface != null) player.setVideoSurfaceView(surface)
                     useController = false
                     isFocusable = false
                     isFocusableInTouchMode = false
@@ -690,8 +730,8 @@ internal fun RektPlayer(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
-                    addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                        (view as PlayerView).applyBars(barsCrop.crop)
+                    addOnLayoutChangeListener { changed, _, _, _, _, _, _, _, _ ->
+                        (changed as PlayerView).applyBars(barsCrop.crop)
                     }
                 }
             },
@@ -700,6 +740,10 @@ internal fun RektPlayer(
                 it.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 if (it.hasFocus()) it.clearFocus()
                 it.player = player
+                val surface = it.videoSurfaceView
+                if (television && surface is SurfaceView && surface !is VideoDecoderOutputBufferRenderer) {
+                    player.setVideoSurfaceView(surface)
+                }
                 it.resizeMode = when {
                     picture != PictureMode.Bars -> picture.resizeMode
                     activeCrop != null || videoHeight <= 0 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -708,10 +752,15 @@ internal fun RektPlayer(
                 it.applyBars(activeCrop)
             },
             onRelease = {
-                it.videoSurfaceView?.resetPictureScale()
+                val surface = it.videoSurfaceView
+                surface?.resetPictureScale()
+                if (surface is SurfaceView && surface !is VideoDecoderOutputBufferRenderer) {
+                    player.clearVideoSurfaceView(surface)
+                }
                 it.player = null
             },
         )
+        }
         if (buffering && !inPip && !chrome) {
             CircularProgressIndicator(
                 color = Color.White,
@@ -976,9 +1025,19 @@ private fun String.asCodecCeiling(): CodecCeiling = when (this) {
     else -> CodecCeiling.Auto
 }
 
-/** На телевизоре Auto не открывает AV1/VP9: кривой декодер SoC роняет процесс. */
+/** На ТВ Auto открывает VP9: его играет libvpx, как tvVp9LibvpxOnly у Lift. */
 private fun CodecCeiling.tvSafe(television: Boolean): CodecCeiling =
-    if (television && this == CodecCeiling.Auto) CodecCeiling.H264 else this
+    if (television && this == CodecCeiling.Auto) CodecCeiling.Vp9 else this
+
+/** Чип не открывает VP9. AV1, H.264 и HEVC остаются его декодерами. */
+@OptIn(UnstableApi::class)
+private val TvVp9Codecs = MediaCodecSelector { mime, secure, tunneling ->
+    if (mime == MimeTypes.VIDEO_VP9) {
+        emptyList()
+    } else {
+        MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
+    }
+}
 
 private fun WatchManifest.ceilingKey(): String = when (codec) {
     WatchCodec.Av1 -> "av1"
