@@ -24,6 +24,8 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
@@ -184,6 +186,7 @@ class TvPlayerActivity : ComponentActivity() {
             setEnableDecoderFallback(true)
             forceDisableMediaCodecAsynchronousQueueing()
             setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+            setMediaCodecSelector(Av1OnChip)
         }
         val seek = if (Build.VERSION.SDK_INT <= 30) {
             SeekParameters.PREVIOUS_SYNC
@@ -241,4 +244,30 @@ class TvPlayerActivity : ComponentActivity() {
         const val EXTRA_HEIGHT = "height"
         const val EXTRA_AUDIO = "audio"
     }
+}
+
+@UnstableApi
+private val Av1OnChip = MediaCodecSelector { mime, secure, tunneling ->
+    val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
+    if (mime != MimeTypes.VIDEO_AV1) all else all.filter { it.chipDecoder() }
+}
+
+@UnstableApi
+private fun MediaCodecInfo.chipDecoder(): Boolean {
+    val decoder = name.lowercase()
+    if (decoder.startsWith("omx.google.") ||
+        decoder.startsWith("c2.android.") ||
+        decoder.startsWith("c2.google.") ||
+        "ffmpeg" in decoder ||
+        "software" in decoder ||
+        ".sw." in decoder ||
+        softwareOnly
+    ) {
+        return false
+    }
+    if (hardwareAccelerated || vendor) return true
+    return listOf(
+        "qti", "qcom", "exynos", "mtk", "mediatek", "amlogic", "realtek",
+        "broadcom", "nvidia", "rockchip", "hisilicon", "allwinner",
+    ).any { it in decoder }
 }
