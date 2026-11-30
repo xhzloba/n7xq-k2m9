@@ -28,6 +28,8 @@ data class UserSettings(
     val plexBackdrop: Boolean = true,
     /** UltraBlur полного списка TV с постера в фокусе. По умолчанию выключен. */
     val tvAllUltraBlur: Boolean = false,
+    /** Автокадры карточки телевизора: backdrop меняется каждые 10 секунд. */
+    val tvAutoFrames: Boolean = true,
     /** Кнопка правки углов у Chromecast. Свои цвета остаются, даже когда выключено. */
     val plexEdit: Boolean = false,
     /** UltraBlur на главной с обложки слайдера. По дефолту вкл (полки скрыты — только слайдер). */
@@ -261,6 +263,8 @@ interface UserSettingsRepository {
     fun setPlexBackdrop(enabled: Boolean)
 
     fun setTvAllUltraBlur(enabled: Boolean)
+
+    fun setTvAutoFrames(enabled: Boolean)
 
     fun setPlexEdit(enabled: Boolean)
 

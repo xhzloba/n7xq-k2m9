@@ -1243,11 +1243,11 @@ private fun TvDetailRail(
     LazyRow(
         state = listState,
         horizontalArrangement = Arrangement.spacedBy(18.dp),
-        contentPadding = PaddingValues(start = TvRailInset, end = 48.dp, top = 8.dp, bottom = 20.dp),
+        contentPadding = PaddingValues(start = TvRailInset, end = 48.dp, top = 8.dp),
         userScrollEnabled = false,
         modifier = Modifier
             .fillMaxWidth()
-            .height(PosterH + 48.dp + 36.dp)
+            .height(PosterH + 8.dp + 6.dp + 16.dp + 1.dp + 14.dp)
             .onFocusChanged { rowFocused = it.hasFocus },
     ) {
         itemsIndexed(movies, key = { index, item -> "${item.id}#$index" }) { index, item ->

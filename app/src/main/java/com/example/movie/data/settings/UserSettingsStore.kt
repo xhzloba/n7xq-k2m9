@@ -45,6 +45,8 @@ class UserSettingsStore(context: Context) : UserSettingsRepository {
 
     override fun setTvAllUltraBlur(enabled: Boolean) = write { it.copy(tvAllUltraBlur = enabled) }
 
+    override fun setTvAutoFrames(enabled: Boolean) = write { it.copy(tvAutoFrames = enabled) }
+
     override fun setPlexEdit(enabled: Boolean) = write { it.copy(plexEdit = enabled) }
 
     override fun setHeroPosterColors(enabled: Boolean) = write { it.copy(heroPosterColors = enabled) }
@@ -259,6 +261,7 @@ class UserSettingsStore(context: Context) : UserSettingsRepository {
             .putBoolean(KEY_PLEX, next.extractPlex)
             .putBoolean(KEY_PLEX_BACKDROP, next.plexBackdrop)
             .putBoolean(KEY_TV_ALL_ULTRA, next.tvAllUltraBlur)
+            .putBoolean(KEY_TV_AUTO_FRAMES, next.tvAutoFrames)
             .putBoolean(KEY_PLEX_EDIT, next.plexEdit)
             .putBoolean(KEY_HERO_COLORS, next.heroPosterColors)
             .putBoolean(KEY_HERO_PAGE, next.heroPosterPage)
@@ -387,6 +390,7 @@ class UserSettingsStore(context: Context) : UserSettingsRepository {
         extractPlex = prefs.getBoolean(KEY_PLEX, true),
         plexBackdrop = prefs.getBoolean(KEY_PLEX_BACKDROP, true),
         tvAllUltraBlur = prefs.getBoolean(KEY_TV_ALL_ULTRA, false),
+        tvAutoFrames = prefs.getBoolean(KEY_TV_AUTO_FRAMES, true),
         plexEdit = prefs.getBoolean(KEY_PLEX_EDIT, false),
         heroPosterColors = prefs.getBoolean(KEY_HERO_COLORS, true),
         heroPosterPage = prefs.getBoolean(KEY_HERO_PAGE, true),
@@ -622,6 +626,7 @@ class UserSettingsStore(context: Context) : UserSettingsRepository {
         const val KEY_PLEX = "extract_plex"
         const val KEY_PLEX_BACKDROP = "plex_backdrop"
         const val KEY_TV_ALL_ULTRA = "tv_all_ultrablur"
+        const val KEY_TV_AUTO_FRAMES = "tv_auto_frames"
         const val KEY_PLEX_EDIT = "plex_edit"
         const val KEY_PLEX_DEFAULT = "plex_color_default"
         const val KEY_FRAME_DEFAULT = "frame_color_default"

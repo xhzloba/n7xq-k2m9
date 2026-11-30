@@ -1,6 +1,7 @@
 package com.example.movie.tvui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOut
@@ -61,6 +62,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import coil.size.Scale
@@ -106,7 +109,9 @@ import com.example.movie.ui.theme.PosterShape
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 private val RailRest = TvRailInset
@@ -354,6 +359,8 @@ private fun TvWashLayer(motion: TvWashMotion, backdrop: TvBackdrop, visible: Boo
     }
     TvWashFill(wash)
 }
+
+private const val TvAutoFrameMs = 10_000L
 
 private fun String.stillFile(): String =
     substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
@@ -1102,7 +1109,70 @@ internal fun TvDetailPage(
     DisposableEffect(Unit) { onDispose { onWatching(false) } }
     val facts = remember { mutableStateMapOf<String, HeroFacts>() }
     var detailBackdrop by remember(movie.id) { mutableStateOf<String?>(null) }
+    var loadedStills by remember(movie.id) { mutableStateOf<List<String>>(emptyList()) }
+    var frame by remember(movie.id) { mutableIntStateOf(0) }
+    var spun by remember(movie.id) { mutableStateOf(false) }
+    val shownStills = remember(movie.id) { mutableStateMapOf<String, Boolean>() }
     var detailReady by remember(movie.id) { mutableStateOf(false) }
+    val autoFrames = settings.tvAutoFrames
+    val frames = remember(movie.backdropUrl, loadedStills) {
+        val head = movie.backdropUrl?.takeIf { it.isNotBlank() }
+        (listOfNotNull(head) + loadedStills)
+            .filter { it.isNotBlank() }
+            .distinctBy { it.stillFile() }
+    }
+    LaunchedEffect(visible, autoFrames, frames, frame) {
+        if (!visible || !autoFrames || frames.size < 2) return@LaunchedEffect
+        val current = frames.getOrNull(frame) ?: return@LaunchedEffect
+        if (shownStills[current] == null) {
+            snapshotFlow { shownStills[current] }.first { it != null }
+        }
+        val next = (frame + 1) % frames.size
+        if (shownStills[current] != true) {
+            delay(1_000)
+            frame = next
+            return@LaunchedEffect
+        }
+        val preload = launch {
+            runCatching { context.imageLoader.execute(tvFrameRequest(context, frames[next])) }
+        }
+        delay(TvAutoFrameMs)
+        withTimeoutOrNull(1_500) { preload.join() }
+        spun = true
+        frame = next
+    }
+    LaunchedEffect(spun, frame, frames, fromFrame, autoFrames) {
+        if (!spun || !autoFrames || !fromFrame) return@LaunchedEffect
+        val url = frames.getOrNull(frame) ?: return@LaunchedEffect
+        val key = "${movie.id}|$fromFrame|$url"
+        val next = if (backdrop.washFor == key) {
+            backdrop.settled
+        } else {
+            context.tvWashOf(url, frame = true)?.also { wash ->
+                backdrop.washFor = key
+                backdrop.settled = wash
+            }
+        } ?: return@LaunchedEffect
+        if (!spun || !autoFrames) return@LaunchedEffect
+        motion.glide(next)
+    }
+    LaunchedEffect(autoFrames) {
+        if (autoFrames || !spun) return@LaunchedEffect
+        frame = 0
+        spun = false
+        if (!fromFrame) return@LaunchedEffect
+        val url = frames.firstOrNull() ?: return@LaunchedEffect
+        val key = "${movie.id}|$fromFrame|$url"
+        val next = if (backdrop.washFor == key) {
+            backdrop.settled
+        } else {
+            context.tvWashOf(url, frame = true)?.also { wash ->
+                backdrop.washFor = key
+                backdrop.settled = wash
+            }
+        } ?: return@LaunchedEffect
+        motion.glide(next)
+    }
     var posterApplied by remember(movie.id) { mutableStateOf(false) }
     val shown = remember(movie, detailBackdrop) {
         val own = movie.backdropUrl?.takeIf { it.isNotBlank() }
@@ -1190,7 +1260,14 @@ internal fun TvDetailPage(
         } ?: return@LaunchedEffect
         motion.glide(next)
     }
-    val frameUrl = shown.backdropUrl?.takeIf { it.isNotBlank() } ?: shown.posterUrl
+    val shownIndex = if (autoFrames) {
+        frame.coerceIn(0, (frames.size - 1).coerceAtLeast(0))
+    } else {
+        0
+    }
+    val frameUrl = frames.getOrNull(shownIndex)
+        ?: shown.backdropUrl?.takeIf { it.isNotBlank() }
+        ?: shown.posterUrl
     val frameRequest = remember(frameUrl) {
         frameUrl?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it) }
     }
@@ -1200,17 +1277,31 @@ internal fun TvDetailPage(
         val backdropH = maxHeight * 0.72f
         val textW = (maxWidth * 0.50f - TvRailInset).coerceIn(240.dp, 560.dp)
         if (frameRequest != null) {
-            AsyncImage(
-                model = frameRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.CenterEnd,
+            Crossfade(
+                targetState = frameUrl,
+                animationSpec = if (autoFrames && spun) tween(680) else snap(),
+                label = "tvFrame",
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .width(backdropW)
                     .height(backdropH)
                     .cornerFade(),
-            )
+            ) { url ->
+                val request = remember(url) {
+                    url?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it) }
+                }
+                if (request != null) {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.CenterEnd,
+                        onSuccess = { if (url != null) shownStills[url] = true },
+                        onError = { if (url != null) shownStills[url] = false },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
         TvDetailColumn(
             movie = movie,
@@ -1224,7 +1315,8 @@ internal fun TvDetailPage(
             spot = spot,
             onMiss = { detailReady = true },
             onLoaded = { loaded ->
-                detailBackdrop = loaded.backdrops.firstOrNull { it.isNotBlank() }
+                loadedStills = loaded.backdrops.filter { it.isNotBlank() }
+                detailBackdrop = loadedStills.firstOrNull()
                 detailReady = true
                 facts[movie.id] = HeroFacts(
                     runtime = loaded.runtimeMinutes,

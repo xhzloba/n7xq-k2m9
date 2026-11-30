@@ -58,13 +58,15 @@ internal fun TvSettingsScreen(
     val repository = LocalUserSettings.current
     val settings by repository.settings.collectAsStateWithLifecycle()
     val plexFocus = remember { FocusRequester() }
+    val framesFocus = remember { FocusRequester() }
     val blurFocus = remember { FocusRequester() }
     val logoFocus = remember { FocusRequester() }
     var focusedRow by remember { mutableIntStateOf(0) }
     SideEffect {
         posterTarget.requester = when (focusedRow) {
             0 -> plexFocus
-            1 -> blurFocus
+            1 -> framesFocus
+            2 -> blurFocus
             else -> logoFocus
         }
     }
@@ -87,8 +89,19 @@ internal fun TvSettingsScreen(
             onChecked = repository::setPlexBackdrop,
             rowFocus = plexFocus,
             above = FocusRequester.Cancel,
-            below = blurFocus,
+            below = framesFocus,
             onFocused = { focusedRow = 0 },
+            onReachMenu = onReachMenu,
+        )
+        TvToggleRow(
+            title = stringResource(R.string.settings_tv_auto_frames),
+            hint = stringResource(R.string.settings_tv_auto_frames_hint),
+            checked = settings.tvAutoFrames,
+            onChecked = repository::setTvAutoFrames,
+            rowFocus = framesFocus,
+            above = plexFocus,
+            below = blurFocus,
+            onFocused = { focusedRow = 1 },
             onReachMenu = onReachMenu,
         )
         TvToggleRow(
@@ -97,9 +110,9 @@ internal fun TvSettingsScreen(
             checked = settings.tvAllUltraBlur,
             onChecked = repository::setTvAllUltraBlur,
             rowFocus = blurFocus,
-            above = plexFocus,
+            above = framesFocus,
             below = logoFocus,
-            onFocused = { focusedRow = 1 },
+            onFocused = { focusedRow = 2 },
             onReachMenu = onReachMenu,
         )
         TvToggleRow(
@@ -110,7 +123,7 @@ internal fun TvSettingsScreen(
             rowFocus = logoFocus,
             above = blurFocus,
             below = FocusRequester.Cancel,
-            onFocused = { focusedRow = 2 },
+            onFocused = { focusedRow = 3 },
             onReachMenu = onReachMenu,
         )
     }
