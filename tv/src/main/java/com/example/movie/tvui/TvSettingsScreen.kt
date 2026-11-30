@@ -59,9 +59,14 @@ internal fun TvSettingsScreen(
     val settings by repository.settings.collectAsStateWithLifecycle()
     val plexFocus = remember { FocusRequester() }
     val blurFocus = remember { FocusRequester() }
+    val logoFocus = remember { FocusRequester() }
     var focusedRow by remember { mutableIntStateOf(0) }
     SideEffect {
-        posterTarget.requester = if (focusedRow == 0) plexFocus else blurFocus
+        posterTarget.requester = when (focusedRow) {
+            0 -> plexFocus
+            1 -> blurFocus
+            else -> logoFocus
+        }
     }
     Column(
         modifier
@@ -93,8 +98,19 @@ internal fun TvSettingsScreen(
             onChecked = repository::setTvAllUltraBlur,
             rowFocus = blurFocus,
             above = plexFocus,
-            below = FocusRequester.Cancel,
+            below = logoFocus,
             onFocused = { focusedRow = 1 },
+            onReachMenu = onReachMenu,
+        )
+        TvToggleRow(
+            title = stringResource(R.string.settings_player_logo),
+            hint = stringResource(R.string.settings_player_logo_hint),
+            checked = settings.playerLogo,
+            onChecked = repository::setPlayerLogo,
+            rowFocus = logoFocus,
+            above = blurFocus,
+            below = FocusRequester.Cancel,
+            onFocused = { focusedRow = 2 },
             onReachMenu = onReachMenu,
         )
     }

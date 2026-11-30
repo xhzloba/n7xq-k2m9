@@ -553,6 +553,8 @@
     <string name="settings_plex_backdrop_hint">Цвета считаются по текущему backdrop и перетекают, когда кадр меняется — сам или свайпом. Выключено — по постеру, одни на весь фильм.</string>
     <string name="settings_tv_all_ultrablur">UltraBlur в полном списке</string>
     <string name="settings_tv_all_ultrablur_hint">Заливка четырьмя цветами с постера в фокусе. Выключено — ровный фон.</string>
+    <string name="settings_player_logo">Логотип в плеере</string>
+    <string name="settings_player_logo_hint">Слева сверху во время просмотра, если у фильма он есть. Выключено — угол пустой.</string>
     <string name="settings_white_titles">Белые заголовки</string>
     <string name="settings_white_titles_hint">Заголовки полок белые и жирные. Выключено — серые.</string>
     <string name="settings_poster_titles">Названия под обложками</string>

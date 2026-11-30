@@ -5,6 +5,7 @@ import com.example.movie.data.player.WatchCodec
 import com.example.movie.data.player.WatchEpisode
 import com.example.movie.data.player.WatchKind
 import com.example.movie.data.player.WatchManifest
+import com.example.movie.data.player.WatchSubtitle
 
 internal enum class TvScale(val label: String) {
     Fit("По размеру"),
@@ -20,6 +21,7 @@ internal data class TvQueuedEpisode(
     val audioNames: List<String>,
     val audioOrder: List<Int>,
     val crops: Map<String, List<FrameCrop>>,
+    val subtitles: List<WatchSubtitle> = emptyList(),
 )
 
 internal fun WatchEpisode.queued(): TvQueuedEpisode = TvQueuedEpisode(
@@ -29,15 +31,18 @@ internal fun WatchEpisode.queued(): TvQueuedEpisode = TvQueuedEpisode(
     audioNames = stream.audioNames,
     audioOrder = stream.audioOrder,
     crops = stream.crops,
+    subtitles = stream.subtitles,
 )
 
 internal object TvPlaySession {
     var episodes: List<TvQueuedEpisode> = emptyList()
     var index: Int = 0
+    var subtitles: List<WatchSubtitle> = emptyList()
 
-    fun publish(items: List<TvQueuedEpisode>, at: Int) {
+    fun publish(items: List<TvQueuedEpisode>, at: Int, opening: List<WatchSubtitle>) {
         episodes = items
         index = at.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        subtitles = opening
     }
 }
 

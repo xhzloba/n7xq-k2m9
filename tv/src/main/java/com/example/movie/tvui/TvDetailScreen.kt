@@ -569,7 +569,12 @@ internal fun TvDetailColumn(
             }
         }
         if (visible && online) {
-            TvWatchPlate(movie.id, movie.title, movie.year) {
+            TvWatchPlate(
+                movie.id,
+                movie.title,
+                movie.year,
+                loaded?.logoUrl?.takeIf { it.isNotBlank() } ?: movie.logoUrl,
+            ) {
                 runCatching { watch.requestFocus() }
                 online = false
             }

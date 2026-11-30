@@ -411,7 +411,7 @@ internal class TvPlayerChrome(
         val episode = episodes.getOrNull(index)
         titleView.text = title.ifBlank { "Видео" }
         val counter = if (episodes.size > 1 && episode != null) {
-            "${episode.season}×${episode.episode}"
+            "${episode.season} сезон ${episode.episode} серия"
         } else {
             ""
         }
@@ -521,7 +521,8 @@ internal class TvPlayerChrome(
         exo.currentTracks.groups.forEach { group ->
             if (group.type != C.TRACK_TYPE_TEXT) return@forEach
             for (track in 0 until group.length) {
-                if (group.isTrackSupported(track)) out += group to track
+                val mime = group.getTrackFormat(track).sampleMimeType
+                if (group.isTrackSupported(track) || !mime.isNullOrBlank()) out += group to track
             }
         }
         return out

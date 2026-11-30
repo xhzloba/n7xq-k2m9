@@ -70,6 +70,7 @@ import com.example.movie.data.player.WatchCodec
 import com.example.movie.data.player.WatchEpisode
 import com.example.movie.data.player.WatchKind
 import com.example.movie.data.player.WatchManifest
+import com.example.movie.data.player.WatchSubtitle
 import com.example.movie.data.player.fetchLiftWatch
 import com.example.movie.data.player.playlistHeights
 import com.example.movie.di.LocalAppContainer
@@ -95,6 +96,7 @@ internal fun TvWatchPlate(
     movieId: String,
     title: String,
     year: Int?,
+    logoUrl: String? = null,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -106,6 +108,7 @@ internal fun TvWatchPlate(
     var pageUrl by remember(movieId) { mutableStateOf<String?>(null) }
     var items by remember(movieId) { mutableStateOf<List<WatchManifest>>(emptyList()) }
     var queue by remember(movieId) { mutableStateOf<List<WatchEpisode>>(emptyList()) }
+    var subtitles by remember(movieId) { mutableStateOf<List<WatchSubtitle>>(emptyList()) }
     var pickedUrl by remember(movieId) { mutableStateOf<String?>(null) }
     var voices by remember(movieId) { mutableStateOf<List<String>>(emptyList()) }
     var voiceOrder by remember(movieId) { mutableStateOf<List<Int>>(emptyList()) }
@@ -151,6 +154,7 @@ internal fun TvWatchPlate(
         pageUrl = page
         items = manifests
         queue = playback?.episodes.orEmpty()
+        subtitles = playback?.stream?.subtitles.orEmpty()
         voices = playback?.stream?.audioNames.orEmpty()
         voiceOrder = playback?.stream?.audioOrder.orEmpty()
         voice = 0
@@ -237,7 +241,8 @@ internal fun TvWatchPlate(
         note = null
         val queued = queue.map { it.queued() }
         val at = queued.indexOfFirst { ep -> ep.manifests.any { it.url == manifest.url } }.coerceAtLeast(0)
-        TvPlaySession.publish(queued, at)
+        val opening = queued.getOrNull(at)?.subtitles?.takeIf { it.isNotEmpty() } ?: subtitles
+        TvPlaySession.publish(queued, at, opening)
         val intent = Intent(context, TvPlayerActivity::class.java)
             .putExtra(TvPlayerActivity.EXTRA_URL, manifest.url)
             .putExtra(
@@ -250,6 +255,7 @@ internal fun TvWatchPlate(
             .putExtra(TvPlayerActivity.EXTRA_HEIGHT, quality ?: 0)
             .putExtra(TvPlayerActivity.EXTRA_AUDIO, pickedIndex)
             .putExtra(TvPlayerActivity.EXTRA_AUDIO_NAME, voices.getOrNull(pickedVoice).orEmpty())
+            .putExtra(TvPlayerActivity.EXTRA_LOGO, logoUrl.orEmpty())
         if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
             .onFailure { note = failedText }

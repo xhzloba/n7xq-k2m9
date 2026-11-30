@@ -2,6 +2,7 @@ package com.example.movie.tvui
 
 import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -9,8 +10,11 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import coil.imageLoader
+import coil.request.ImageRequest
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.media3.common.C
@@ -31,9 +35,12 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import com.example.movie.MovieApplication
 import com.example.movie.data.player.FrameCrop
 import com.example.movie.data.player.WatchKind
+import com.example.movie.data.player.WatchSubtitle
 import kotlin.math.max
 /**
  * ТВ-плеер как TvNativePlayerActivity у Lift: Media3 внутри приложения.
@@ -69,6 +76,7 @@ class TvPlayerActivity : ComponentActivity() {
         val audio = intent.getIntExtra(EXTRA_AUDIO, 0)
         val audioName = intent.getStringExtra(EXTRA_AUDIO_NAME).orEmpty()
         val codec = intent.getStringExtra(EXTRA_CODEC).orEmpty()
+        val logo = intent.getStringExtra(EXTRA_LOGO).orEmpty()
         preferredKind = kind.ifBlank { "hls" }
         preferredCodec = codec.ifBlank { "H264" }
         heightCap = height
@@ -78,6 +86,7 @@ class TvPlayerActivity : ComponentActivity() {
         val video = PlayerView(this)
         video.useController = false
         video.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        styleSubtitles(video)
         video.keepScreenOn = true
         video.isFocusable = false
         video.layoutParams = FrameLayout.LayoutParams(
@@ -105,6 +114,8 @@ class TvPlayerActivity : ComponentActivity() {
             )
         }
         root.addView(video)
+        val showLogo = (application as MovieApplication).container.userSettings.settings.value.playerLogo
+        if (showLogo && logo.isNotBlank()) root.addView(movieLogo(logo))
         root.addView(busy)
         root.addView(fail)
         setContentView(root)
@@ -135,10 +146,7 @@ class TvPlayerActivity : ComponentActivity() {
                 fail.text = playbackError.errorCodeName
             }
         })
-        val mime = if (kind == "hls") MimeTypes.APPLICATION_M3U8 else MimeTypes.APPLICATION_MPD
-        built.setMediaItem(
-            MediaItem.Builder().setUri(Uri.parse(url)).setMimeType(mime).build(),
-        )
+        built.setMediaItem(mediaItem(url, kind == "hls", TvPlaySession.subtitles))
         built.playWhenReady = true
         built.prepare()
         chrome = TvPlayerChrome(
@@ -206,6 +214,38 @@ class TvPlayerActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun movieLogo(url: String): ImageView {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_START
+            adjustViewBounds = true
+            alpha = 0.55f
+            visibility = View.GONE
+            isFocusable = false
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                dp(32),
+                Gravity.TOP or Gravity.START,
+            ).apply {
+                marginStart = dp(40)
+                topMargin = dp(28)
+            }
+        }
+        image.maxWidth = dp(168)
+        imageLoader.enqueue(
+            ImageRequest.Builder(this)
+                .data(url)
+                .target(image)
+                .listener(
+                    onSuccess = { _, _ -> image.visibility = View.VISIBLE },
+                    onError = { _, _ -> image.visibility = View.GONE },
+                )
+                .build(),
+        )
+        return image
+    }
+
     private fun playRelative(delta: Int) {
         val next = episodeAt + delta
         if (next !in TvPlaySession.episodes.indices) return
@@ -226,12 +266,7 @@ class TvPlayerActivity : ComponentActivity() {
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
-        val mime = if (manifest.kind == WatchKind.Hls) {
-            MimeTypes.APPLICATION_M3U8
-        } else {
-            MimeTypes.APPLICATION_MPD
-        }
-        exo.setMediaItem(MediaItem.Builder().setUri(Uri.parse(manifest.url)).setMimeType(mime).build())
+        exo.setMediaItem(mediaItem(manifest.url, manifest.kind == WatchKind.Hls, episode.subtitles))
         exo.playWhenReady = true
         exo.prepare()
         chrome?.onMediaChanged(qualityLabel(heightCap, manifest.codec.name), episode.audioLabel(audioIndex))
@@ -288,6 +323,48 @@ class TvPlayerActivity : ComponentActivity() {
         val centerY = crop.activeY + crop.activeHeight / 2f
         video.translationX = (crop.width / 2f - centerX) / crop.width * video.width * scale
         video.translationY = (crop.height / 2f - centerY) / crop.height * video.height * scale
+    }
+
+    private fun mediaItem(url: String, hls: Boolean, subtitles: List<WatchSubtitle>): MediaItem {
+        val configs = subtitles.map { sub ->
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                .setMimeType(subtitleMime(sub.url))
+                .setLabel(sub.name.ifBlank { "Субтитры" })
+                .build()
+        }
+        return MediaItem.Builder()
+            .setUri(Uri.parse(url))
+            .setMimeType(if (hls) MimeTypes.APPLICATION_M3U8 else MimeTypes.APPLICATION_MPD)
+            .setSubtitleConfigurations(configs)
+            .build()
+    }
+
+    private fun subtitleMime(url: String): String {
+        val path = url.substringBefore('?').lowercase()
+        return when {
+            path.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+            path.endsWith(".ttml") || path.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+            path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            else -> MimeTypes.TEXT_VTT
+        }
+    }
+
+    private fun styleSubtitles(video: PlayerView) {
+        val cues = video.subtitleView ?: return
+        cues.setApplyEmbeddedStyles(false)
+        cues.setApplyEmbeddedFontSizes(false)
+        cues.setStyle(
+            CaptionStyleCompat(
+                Color.WHITE,
+                Color.TRANSPARENT,
+                Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                Color.BLACK,
+                Typeface.DEFAULT_BOLD,
+            ),
+        )
+        cues.setFractionalTextSize(0.04f)
+        cues.setBottomPaddingFraction(0.22f)
     }
 
     private fun buildPlayer(height: Int): ExoPlayer {
@@ -368,6 +445,7 @@ class TvPlayerActivity : ComponentActivity() {
         const val EXTRA_HEIGHT = "height"
         const val EXTRA_AUDIO = "audio"
         const val EXTRA_AUDIO_NAME = "audio_name"
+        const val EXTRA_LOGO = "logo"
 
         fun qualityLabel(height: Int, codec: String): String = when {
             height >= 2000 -> "4K"
