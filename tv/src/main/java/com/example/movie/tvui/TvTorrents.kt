@@ -7,14 +7,11 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,58 +69,6 @@ import com.example.movie.ui.theme.CinemaMuted
 import com.example.movie.ui.theme.PosterShape
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-internal class TvTorrentAction(
-    val focus: Modifier,
-    val open: Boolean,
-    val onOpen: () -> Unit,
-)
-
-@Composable
-internal fun TvTorrentButton(
-    modifier: Modifier = Modifier,
-    open: Boolean,
-    onClick: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val filled = open || pressed
-    val expanded = focused || filled
-    val shape = RoundedCornerShape(percent = 50)
-    val foreground = if (filled) Color.Black else Color.White
-    val label = stringResource(R.string.tv_torrents)
-    Row(
-        modifier
-            .animateContentSize(tween(160))
-            .onFocusChanged { focused = it.isFocused }
-            .border(2.dp, if (focused && !filled) Color.White else Color.Transparent, shape)
-            .padding(3.dp)
-            .clip(shape)
-            .background(if (filled) Color.White else Color.White.copy(alpha = 0.16f))
-            .clickable(interaction, indication = null, onClick = onClick)
-            .padding(horizontal = if (expanded) 12.dp else 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_action_magnet),
-            contentDescription = if (expanded) null else label,
-            tint = foreground,
-            modifier = Modifier.size(16.dp),
-        )
-        if (expanded) {
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = label,
-                color = foreground,
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-        }
-    }
-}
 
 @Composable
 internal fun TvTorrentsPlate(

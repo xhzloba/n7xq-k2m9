@@ -155,15 +155,25 @@ internal fun TvHomeScreen(
         (picks[rail.id] ?: 0).coerceIn(0, (rail.movies.size - 1).coerceAtLeast(0))
     } ?: 0
     val movie = activeRail?.movies?.getOrNull(pick)
+    val railEmpty = activeRail?.ready == true && activeRail.movies.isEmpty()
     var held by remember { mutableStateOf<Movie?>(null) }
-    if (movie != null && movie != held) held = movie
+    if (railEmpty) {
+        if (held != null) held = null
+    } else if (movie != null && movie != held) {
+        held = movie
+    }
     SideEffect {
         if (visible && !hold) onBrowsing(pick > 0 && activeRail?.movies?.isNotEmpty() == true)
     }
-    val shown = movie ?: held
+    val shown = if (railEmpty) null else movie ?: held
     var settled by remember { mutableStateOf(shown) }
     var settledNeighbors by remember { mutableStateOf<List<Movie>>(emptyList()) }
     LaunchedEffect(shown?.id) {
+        if (shown == null) {
+            settled = null
+            settledNeighbors = emptyList()
+            return@LaunchedEffect
+        }
         if (settled?.id == null) {
             settled = shown
             settledNeighbors = listOfNotNull(
@@ -1061,11 +1071,17 @@ internal fun TvDetailPage(
     }
     DisposableEffect(Unit) { onDispose { onWatching(false) } }
     val facts = remember { mutableStateMapOf<String, HeroFacts>() }
-    LaunchedEffect(movie.id, movie.backdropUrl, movie.posterUrl, fromFrame) {
-        val next = movie.extractTvWash(context, fromFrame) ?: return@LaunchedEffect
+    var detailBackdrop by remember(movie.id) { mutableStateOf<String?>(null) }
+    val shown = remember(movie, detailBackdrop) {
+        val own = movie.backdropUrl?.takeIf { it.isNotBlank() }
+        val still = own ?: detailBackdrop?.takeIf { it.isNotBlank() }
+        if (still == null || still == movie.backdropUrl) movie else movie.copy(backdropUrl = still)
+    }
+    LaunchedEffect(shown.id, shown.backdropUrl, shown.posterUrl, fromFrame) {
+        val next = shown.extractTvWash(context, fromFrame) ?: return@LaunchedEffect
         motion.glide(next)
     }
-    val frameUrl = movie.backdropUrl?.takeIf { it.isNotBlank() } ?: movie.posterUrl
+    val frameUrl = shown.backdropUrl?.takeIf { it.isNotBlank() } ?: shown.posterUrl
     BoxWithConstraints(modifier.fillMaxSize()) {
         TvMotionWash(motion)
         val backdropW = maxWidth * 0.62f
@@ -1102,13 +1118,14 @@ internal fun TvDetailPage(
             backGuard = backGuard,
             spot = spot,
             onLoaded = { loaded ->
+                detailBackdrop = loaded.backdrops.firstOrNull { it.isNotBlank() }
                 facts[movie.id] = HeroFacts(
                     runtime = loaded.runtimeMinutes,
                     logo = loaded.logoUrl?.takeIf { it.isNotBlank() } ?: movie.logoUrl,
                     overview = loaded.overview.ifBlank { movie.overview },
                 )
             },
-            header = { button, card, torrent, watch ->
+            header = { button, card, watch, rounds ->
                 val imdb = card?.ratingImdb ?: movie.ratingImdb
                 val kp = card?.ratingKp ?: movie.ratingKp
                 TvHeroMeta(
@@ -1125,17 +1142,15 @@ internal fun TvDetailPage(
                             Spacer(Modifier.height(2.dp))
                             TvScoreRow(imdb, kp)
                         }
-                        Spacer(Modifier.height(20.dp))
+                        Spacer(Modifier.height(18.dp))
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TvWatchButton(button, open = watch.open, onClick = watch.onOpen)
-                            TvTorrentButton(
-                                modifier = torrent.focus,
-                                open = torrent.open,
-                                onClick = torrent.onOpen,
-                            )
+                            TvWatchButton(button, wide = watch.wide, onClick = watch.onOpen)
+                            rounds.forEach { round ->
+                                TvRoundButton(round)
+                            }
                         }
                     },
                 )

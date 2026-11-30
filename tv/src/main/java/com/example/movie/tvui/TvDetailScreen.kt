@@ -33,8 +33,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,6 +56,9 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -62,6 +66,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -72,12 +77,23 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.widget.Toast
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.movie.R
+import com.example.movie.data.player.fetchTrailerSources
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.CastMember
+import com.example.movie.domain.model.FranchiseTrailer
 import com.example.movie.domain.model.Movie
 import com.example.movie.domain.model.MovieDetail
+import com.example.movie.domain.model.toSaved
+import com.example.movie.presentation.common.BookmarkFilled
+import com.example.movie.presentation.common.BookmarkOutline
+import com.example.movie.presentation.shell.ShellIcons
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.movie.presentation.common.ImdbScore
 import com.example.movie.presentation.common.KpScore
 import com.example.movie.ui.theme.CinemaMuted
@@ -112,7 +128,7 @@ internal fun TvDetailColumn(
     spot: DetailSpot,
     live: Boolean = true,
     onLoaded: (MovieDetail) -> Unit,
-    header: @Composable (Modifier, MovieDetail?, TvTorrentAction, TvWatchAction) -> Unit,
+    header: @Composable (Modifier, MovieDetail?, TvWatchAction, List<TvRoundAction>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val container = LocalAppContainer.current
@@ -164,16 +180,82 @@ internal fun TvDetailColumn(
         .substringBefore(',')
         .trim()
     val watch = remember { FocusRequester() }
+    val favorite = remember { FocusRequester() }
+    val trailer = remember { FocusRequester() }
+    val seen = remember { FocusRequester() }
     val torrent = remember { FocusRequester() }
     val overviewLead = remember { FocusRequester() }
     val castLead = remember { FocusRequester() }
     val similarLead = remember { FocusRequester() }
     val sequelLead = remember { FocusRequester() }
+    val context = LocalContext.current
+    val savedIds by container.favorites.ids.collectAsStateWithLifecycle()
+    val watchedIds by container.watched.ids.collectAsStateWithLifecycle()
+    val clips = loaded?.franchise?.trailers.orEmpty()
     var reading by remember(movie.id) { mutableStateOf(false) }
     var torrents by remember(movie.id) { mutableStateOf(false) }
+    var picking by remember(movie.id) { mutableStateOf(false) }
     var online by remember(movie.id) { mutableStateOf(false) }
     var action by remember(movie.id) { mutableIntStateOf(0) }
     var section by remember(movie.id) { mutableIntStateOf(spot.section) }
+    val scope = rememberCoroutineScope()
+    fun dockOf(index: Int): FocusRequester = when (index) {
+        1 -> favorite
+        2 -> trailer
+        3 -> seen
+        4 -> torrent
+        else -> watch
+    }
+    fun dockOn(index: Int): Boolean = index != 2 || clips.isNotEmpty()
+    fun dockStep(index: Int, step: Int): FocusRequester? {
+        val order = listOf(1, 2, 3, 4).filter(::dockOn)
+        val at = order.indexOf(index)
+        if (at < 0) return null
+        return order.getOrNull(at + step)?.let(::dockOf)
+    }
+    fun playClip(item: FranchiseTrailer) {
+        picking = false
+        scope.launch {
+            val stream = withContext(Dispatchers.IO) {
+                runCatching { fetchTrailerSources(item.url) }.getOrNull()?.video
+            }
+            val path = stream?.substringBefore('?').orEmpty()
+            val hls = path.endsWith(".m3u8")
+            val dash = path.endsWith(".mpd")
+            if (stream.isNullOrBlank() || (!hls && !dash)) {
+                Toast.makeText(context, context.getString(R.string.tv_watch_error), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            TvPlaySession.publish(emptyList(), 0, emptyList())
+            val intent = Intent(context, TvPlayerActivity::class.java)
+                .putExtra(TvPlayerActivity.EXTRA_URL, stream)
+                .putExtra(TvPlayerActivity.EXTRA_KIND, if (hls) "hls" else "dash")
+                .putExtra(TvPlayerActivity.EXTRA_TITLE, item.name.ifBlank { movie.title })
+                .putExtra(TvPlayerActivity.EXTRA_PAGE, item.url)
+            if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+        }
+    }
+    fun dockModifier(index: Int): Modifier {
+        val enabled = dockOn(index)
+        return Modifier
+            .focusRequester(dockOf(index))
+            .onFocusChanged {
+                if (!it.isFocused || pin.freeze) return@onFocusChanged
+                action = index
+                section = 0
+                spot.section = 0
+                pin.top = true
+                scope.launch { scroll.animateScrollTo(0) }
+            }
+            .focusProperties {
+                canFocus = live && enabled
+                up = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+                left = dockStep(index, -1) ?: watch
+                right = dockStep(index, 1) ?: FocusRequester.Cancel
+            }
+    }
     var lastStep by remember { mutableLongStateOf(0L) }
     val stops = buildList {
         add(0 to watch)
@@ -183,7 +265,6 @@ internal fun TvDetailColumn(
         if (sequels.isNotEmpty()) add(5 to sequelLead)
     }
     val view = LocalView.current
-    val scope = rememberCoroutineScope()
     val keep = with(LocalDensity.current) { 48.dp.toPx() }
     val edge = remember(keep) {
         object : BringIntoViewSpec {
@@ -209,12 +290,16 @@ internal fun TvDetailColumn(
                 runCatching { torrent.requestFocus() }
                 torrents = false
             }
+            picking -> view.post {
+                runCatching { trailer.requestFocus() }
+                picking = false
+            }
             reading -> view.post { reading = false }
             else -> view.post { onClose() }
         }
     }
     LaunchedEffect(movie.id, visible, detail, cast.size, similar.size, sequels.size) {
-        if (!visible || menuFocused || torrents || online) return@LaunchedEffect
+        if (!visible || menuFocused || torrents || picking || online) return@LaunchedEffect
         val place = spot.section
         val rowReady = when (place) {
             2 -> cast.isNotEmpty()
@@ -276,8 +361,8 @@ internal fun TvDetailColumn(
         }
         rails = true
         delay(48)
-        if (section == 0 && pin.top && !torrents && !online) {
-            runCatching { if (action == 1) torrent.requestFocus() else watch.requestFocus() }
+        if (section == 0 && pin.top && !torrents && !picking && !online) {
+            runCatching { dockOf(action).requestFocus() }
         }
     }
     var wasReading by remember(movie.id) { mutableStateOf(false) }
@@ -334,24 +419,33 @@ internal fun TvDetailColumn(
                             runCatching { torrent.requestFocus() }
                             torrents = false
                         }
+                        picking -> view.post {
+                            runCatching { trailer.requestFocus() }
+                            picking = false
+                        }
                         reading -> view.post { reading = false }
                         else -> view.post { onClose() }
                     }
                     return@onPreviewKeyEvent true
                 }
-                if ((online || torrents) && event.key == Key.DirectionLeft) {
+                if ((online || torrents || picking) && event.key == Key.DirectionLeft) {
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                     val native = event.nativeKeyEvent
                     if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
-                    val lead = if (online) watch else torrent
+                    val lead = when {
+                        online -> watch
+                        picking -> trailer
+                        else -> torrent
+                    }
                     view.post {
                         runCatching { lead.requestFocus() }
                         online = false
                         torrents = false
+                        picking = false
                     }
                     return@onPreviewKeyEvent true
                 }
-                if (online || torrents) return@onPreviewKeyEvent true
+                if (online || torrents || picking) return@onPreviewKeyEvent true
                 if (reading) return@onPreviewKeyEvent false
                 val vertical = event.key == Key.DirectionDown || event.key == Key.DirectionUp
                 val open = event.key == Key.DirectionCenter ||
@@ -376,11 +470,7 @@ internal fun TvDetailColumn(
                 pin.freeze = false
                 if (next.first == 0 || (next.first == 1 && step < 0)) {
                     pin.top = true
-                    val lead = when {
-                        next.first != 0 -> overviewLead
-                        action == 1 -> torrent
-                        else -> watch
-                    }
+                    val lead = if (next.first != 0) overviewLead else dockOf(if (dockOn(action)) action else 0)
                     scope.launch {
                         scroll.animateScrollTo(0)
                         val landed = runCatching { lead.requestFocus() }.getOrNull() == true
@@ -429,47 +519,83 @@ internal fun TvDetailColumn(
                     up = FocusRequester.Cancel
                     down = FocusRequester.Cancel
                     left = FocusRequester.Cancel
-                    right = torrent
+                    right = listOf(1, 2, 3, 4).firstOrNull(::dockOn)?.let(::dockOf)
+                        ?: FocusRequester.Cancel
                 },
             loaded,
-            TvTorrentAction(
-                focus = Modifier
-                    .focusRequester(torrent)
-                    .onPreviewKeyEvent { event ->
-                        if (event.key != Key.DirectionLeft) return@onPreviewKeyEvent false
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
-                        val native = event.nativeKeyEvent
-                        if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
-                        runCatching { watch.requestFocus() }
-                        true
-                    }
-                    .onFocusChanged {
-                        if (!it.isFocused || pin.freeze) return@onFocusChanged
-                        action = 1
-                        section = 0
-                        spot.section = 0
-                        pin.top = true
-                        scope.launch { scroll.animateScrollTo(0) }
-                    }
-                    .focusProperties {
-                        canFocus = live
-                        up = FocusRequester.Cancel
-                        down = FocusRequester.Cancel
-                        left = watch
-                        right = FocusRequester.Cancel
-                    },
-                open = torrents,
-                onOpen = {
-                    online = false
-                    torrents = true
-                },
-            ),
             TvWatchAction(
                 open = online,
+                wide = section != 0 || action == 0,
                 onOpen = {
                     torrents = false
+                    picking = false
                     online = true
                 },
+            ),
+            listOf(
+                TvRoundAction(
+                    label = stringResource(R.string.nav_saved),
+                    on = movie.id in savedIds,
+                    enabled = true,
+                    focus = dockModifier(1),
+                    mark = TvRoundMark.Save,
+                    onClick = {
+                        val adding = movie.id !in container.favorites.ids.value
+                        if (adding) {
+                            val still = movie.backdropUrl?.takeIf { it.isNotBlank() }
+                                ?: loaded?.backdrops?.firstOrNull { it.isNotBlank() }
+                            container.favorites.toggle(movie.toSaved().copy(backdropUrl = still))
+                            container.watched.remove(movie.id)
+                        } else {
+                            container.favorites.remove(movie.id)
+                        }
+                    },
+                ),
+                TvRoundAction(
+                    label = stringResource(R.string.franchise_trailers),
+                    on = false,
+                    enabled = clips.isNotEmpty(),
+                    focus = dockModifier(2),
+                    mark = TvRoundMark.Trailer,
+                    onClick = {
+                        when (clips.size) {
+                            0 -> Unit
+                            1 -> playClip(clips.first())
+                            else -> {
+                                online = false
+                                torrents = false
+                                picking = true
+                            }
+                        }
+                    },
+                ),
+                TvRoundAction(
+                    label = stringResource(R.string.section_watched),
+                    on = movie.id in watchedIds,
+                    enabled = true,
+                    focus = dockModifier(3),
+                    mark = TvRoundMark.Seen,
+                    onClick = {
+                        if (movie.id in container.watched.ids.value) {
+                            container.watched.remove(movie.id)
+                        } else {
+                            container.watched.add(movie.toSaved())
+                            container.favorites.remove(movie.id)
+                        }
+                    },
+                ),
+                TvRoundAction(
+                    label = stringResource(R.string.tv_torrents),
+                    on = torrents,
+                    enabled = true,
+                    focus = dockModifier(4),
+                    mark = TvRoundMark.Magnet,
+                    onClick = {
+                        online = false
+                        picking = false
+                        torrents = true
+                    },
+                ),
             ),
         )
         }
@@ -562,6 +688,16 @@ internal fun TvDetailColumn(
         if (reading && overview.isNotBlank()) {
             TvOverviewPlate(overview) { reading = false }
         }
+        if (visible && picking && clips.isNotEmpty()) {
+            TvTrailerPlate(
+                items = clips,
+                onPick = ::playClip,
+                onClose = {
+                    runCatching { trailer.requestFocus() }
+                    picking = false
+                },
+            )
+        }
         if (visible && torrents) {
             TvTorrentsPlate(movie.id, movie.title) {
                 runCatching { torrent.requestFocus() }
@@ -635,43 +771,238 @@ private fun TvScoreBlend(percent: Int) {
     }
 }
 
+internal enum class TvRoundMark { Save, Trailer, Seen, Magnet }
+
+internal class TvRoundAction(
+    val label: String,
+    val on: Boolean,
+    val enabled: Boolean,
+    val focus: Modifier,
+    val mark: TvRoundMark,
+    val onClick: () -> Unit,
+)
+
+private val WatchMark: ImageVector = ImageVector.Builder(
+    name = "WatchMark",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(4f, 3f)
+        lineTo(21f, 12f)
+        lineTo(4f, 21f)
+        close()
+    }
+}.build()
+
 @Composable
 internal fun TvWatchButton(
     modifier: Modifier = Modifier,
-    open: Boolean = false,
+    wide: Boolean = true,
     onClick: () -> Unit = {},
 ) {
-    var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(percent = 50)
+    val ink = if (wide) Color.Black else Color.White
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
     Row(
         modifier
-            .onFocusChanged { focused = it.isFocused }
-            .border(2.dp, if (focused || open) Color.White else Color.Transparent, shape)
-            .padding(3.dp)
+            .height(26.dp)
             .clip(shape)
-            .background(Color.White)
+            .background(if (wide) Color.White else Color.White.copy(alpha = 0.14f))
             .clickable(
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 4.dp),
+            .then(if (wide) Modifier.padding(horizontal = 12.dp) else Modifier.width(26.dp)),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = Icons.Filled.PlayArrow,
-            contentDescription = null,
-            tint = Color.Black,
-            modifier = Modifier.size(16.dp),
+            imageVector = WatchMark,
+            contentDescription = stringResource(R.string.watch_now),
+            tint = ink,
+            modifier = Modifier.size(18.dp),
         )
-        Spacer(Modifier.width(4.dp))
-        Text(
-            text = stringResource(R.string.watch_now),
-            color = Color.Black,
-            fontSize = 13.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        if (wide) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.watch_now),
+                color = ink,
+                fontSize = 12.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+    }
+}
+
+@Composable
+internal fun TvRoundButton(
+    action: TvRoundAction,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val ink = when {
+        !action.enabled -> Color.White.copy(alpha = 0.28f)
+        focused -> Color.Black
+        else -> Color.White
+    }
+    val shape = RoundedCornerShape(percent = 50)
+    val glyph = Modifier.size(14.dp)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+    Row(
+        action.focus
+            .height(26.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .background(
+                when {
+                    !action.enabled -> Color.White.copy(alpha = 0.06f)
+                    focused -> Color.White
+                    action.on -> Color.White.copy(alpha = 0.24f)
+                    else -> Color.White.copy(alpha = 0.14f)
+                },
+            )
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                enabled = action.enabled,
+                onClick = action.onClick,
+            )
+            .then(if (focused) Modifier.padding(horizontal = 10.dp) else Modifier.width(26.dp)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        when (action.mark) {
+            TvRoundMark.Save -> Icon(
+                imageVector = if (action.on) BookmarkFilled else BookmarkOutline,
+                contentDescription = action.label,
+                tint = ink,
+                modifier = glyph,
+            )
+            TvRoundMark.Trailer -> Icon(
+                imageVector = ShellIcons.trailers,
+                contentDescription = action.label,
+                tint = ink,
+                modifier = glyph,
+            )
+            TvRoundMark.Seen -> Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = action.label,
+                tint = ink,
+                modifier = glyph,
+            )
+            TvRoundMark.Magnet -> Icon(
+                painter = painterResource(R.drawable.ic_action_magnet),
+                contentDescription = action.label,
+                tint = ink,
+                modifier = glyph,
+            )
+        }
+        if (focused) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = action.label,
+                color = ink,
+                fontSize = 12.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+    }
+}
+
+@Composable
+private fun TvTrailerPlate(
+    items: List<FranchiseTrailer>,
+    onPick: (FranchiseTrailer) -> Unit,
+    onClose: () -> Unit,
+) {
+    val requesters = remember(items) { List(items.size) { FocusRequester() } }
+    LaunchedEffect(items) {
+        val first = requesters.firstOrNull() ?: return@LaunchedEffect
+        repeat(8) {
+            if (runCatching { first.requestFocus() }.getOrNull() == true) return@LaunchedEffect
+            delay(32)
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(top = 28.dp, end = 28.dp, bottom = 28.dp),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Column(
+            Modifier
+                .width(360.dp)
+                .border(1.dp, Color.White.copy(alpha = 0.16f), PosterShape)
+                .clip(PosterShape)
+                .background(Color(0xFF0C0C0C))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.franchise_trailers),
+                color = Color.White,
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            items.forEachIndexed { index, item ->
+                var focused by remember(item.url) { mutableStateOf(false) }
+                val label = item.name.ifBlank { stringResource(R.string.franchise_trailers) }
+                Text(
+                    text = label,
+                    color = if (focused) Color.Black else Color.White,
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(requesters[index])
+                        .onFocusChanged { focused = it.isFocused }
+                        .onPreviewKeyEvent { event ->
+                            val back = event.key == Key.DirectionLeft ||
+                                event.key == Key.Back ||
+                                event.key == Key.Escape
+                            val ok = event.key == Key.DirectionCenter ||
+                                event.key == Key.Enter ||
+                                event.key == Key.NumPadEnter
+                            if (!back && !ok) return@onPreviewKeyEvent false
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                            val native = event.nativeKeyEvent
+                            if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                            if (back) onClose() else onPick(item)
+                            true
+                        }
+                        .focusProperties {
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            up = requesters.getOrNull(index - 1) ?: FocusRequester.Cancel
+                            down = requesters.getOrNull(index + 1) ?: FocusRequester.Cancel
+                        }
+                        .focusable()
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(if (focused) Color.White else Color.Transparent)
+                        .clickable(
+                            interactionSource = remember(item.url) {
+                                androidx.compose.foundation.interaction.MutableInteractionSource()
+                            },
+                            indication = null,
+                            onClick = { onPick(item) },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
     }
 }
 

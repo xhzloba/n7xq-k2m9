@@ -13,8 +13,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,11 +31,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import com.example.movie.domain.model.Movie
+import com.example.movie.domain.model.toMovie
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -52,6 +60,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.movie.MovieApplication
 import com.example.movie.di.LocalAppContainer
+import com.example.movie.presentation.common.BookmarkFilled
+import com.example.movie.presentation.palette.PosterWash
+import com.example.movie.ui.theme.CinemaMuted
 import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.presentation.tv.LocalPlayerTurn
 import com.example.movie.presentation.tv.LocalTelevision
@@ -104,6 +115,17 @@ private fun TvShell(model: TvHomeViewModel) {
     val catalogModel: TvCatalogViewModel = viewModel(factory = TvCatalogViewModel.factory(container))
     val rails by model.rails.collectAsStateWithLifecycle()
     val catalogRails by catalogModel.rails.collectAsStateWithLifecycle()
+    val saved by container.favorites.items.collectAsStateWithLifecycle()
+    val savedRails = remember(saved) {
+        listOf(
+            TvRail(
+                id = "saved",
+                titleRes = com.example.movie.R.string.nav_saved,
+                movies = saved.map { it.toMovie() },
+                ready = true,
+            ),
+        )
+    }
     var place by rememberSaveable { mutableStateOf(TvPlace.Home) }
     var menuFocused by remember { mutableStateOf(false) }
     var browsing by remember { mutableStateOf(false) }
@@ -114,6 +136,7 @@ private fun TvShell(model: TvHomeViewModel) {
     var homeReset by remember { mutableIntStateOf(0) }
     val catalogRail = remember { mutableStateMapOf<String, String>() }
     val catalogPicks = remember { mutableStateMapOf<String, Int>() }
+    val savedPicks = remember { mutableStateMapOf<String, Int>() }
     var catalogReset by remember { mutableIntStateOf(0) }
     var returning by remember { mutableIntStateOf(0) }
     var reach by remember { mutableIntStateOf(0) }
@@ -179,12 +202,13 @@ private fun TvShell(model: TvHomeViewModel) {
         if (kind != null) catalogModel.show(kind)
     }
     LaunchedEffect(place) {
-        if (place != TvPlace.Home && place.kind == null) browsing = false
+        if (place != TvPlace.Home && place != TvPlace.Favorites && place.kind == null) browsing = false
     }
     LaunchedEffect(returning, place, rails, catalogRails, shelf) {
         if (returning == 0 || shelf != null) return@LaunchedEffect
         val ready = when {
             place == TvPlace.Home -> rails.isEmpty() || rails.any { it.ready || it.movies.isNotEmpty() }
+            place == TvPlace.Favorites -> true
             kind != null -> catalogRails.any { it.id.startsWith("$kind:") && (it.ready || it.movies.isNotEmpty()) }
             else -> true
         }
@@ -252,6 +276,46 @@ private fun TvShell(model: TvHomeViewModel) {
                 .fillMaxSize()
                 .zIndex(if (kind != null) 1f else 0f),
         )
+        val savedEmpty = saved.isEmpty()
+        LaunchedEffect(place, savedEmpty, detailMovie, shelf) {
+            if (place == TvPlace.Favorites && savedEmpty && detailMovie == null && shelf == null) {
+                browsing = false
+            }
+        }
+        TvHomeScreen(
+            rails = savedRails,
+            activeId = "saved",
+            onActiveId = {},
+            picks = savedPicks,
+            reset = 0,
+            visible = place == TvPlace.Favorites && !savedEmpty,
+            posterTarget = posterTarget,
+            menuFocus = anchor,
+            menuFocused = menuFocused,
+            onBrowsing = { browsing = it },
+            onReachMenu = { reach++ },
+            onRetry = {},
+            onSeeAll = {
+                shelfIndex = 0
+                shelf = it
+            },
+            onOpenMovie = showDetail,
+            hold = shelf != null || detailMovie != null,
+            backdrop = backdrop,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(if (place == TvPlace.Favorites) 1f else 0f),
+        )
+        if (place == TvPlace.Favorites && savedEmpty && detailMovie == null && shelf == null) {
+            TvSavedEmpty(
+                onReachMenu = { reach++ },
+                posterTarget = posterTarget,
+                backdrop = backdrop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(2f),
+            )
+        }
         when (place) {
             TvPlace.Settings -> TvSettingsScreen(
                 menuFocus = anchor,
@@ -378,5 +442,92 @@ private fun TvPlainPage(
             fontSize = 28.sp,
             fontWeight = FontWeight.SemiBold,
         )
+    }
+}
+
+@Composable
+private fun TvSavedEmpty(
+    onReachMenu: () -> Unit,
+    posterTarget: TvPosterTarget,
+    backdrop: TvBackdrop,
+    modifier: Modifier = Modifier,
+) {
+    val focus = remember { FocusRequester() }
+    val idle = remember {
+        PosterWash(
+            topLeft = ComposeColor(0xFF101014),
+            topRight = ComposeColor(0xFF101014),
+            bottomRight = ComposeColor(0xFF101014),
+            bottomLeft = ComposeColor(0xFF101014),
+        )
+    }
+    SideEffect {
+        posterTarget.requester = focus
+        posterTarget.poster = focus
+        backdrop.wash = idle
+    }
+    LaunchedEffect(Unit) {
+        repeat(8) {
+            val moved = runCatching { focus.requestFocus() }
+            if (moved.isSuccess && moved.getOrNull() != false) return@LaunchedEffect
+            delay(40)
+        }
+    }
+    Box(
+        modifier
+            .background(ComposeColor.Black)
+            .focusRequester(focus)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionLeft) {
+                    return@onPreviewKeyEvent false
+                }
+                val native = event.nativeKeyEvent
+                if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                onReachMenu()
+                true
+            }
+            .focusProperties {
+                left = FocusRequester.Cancel
+                up = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
+            .focusable(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val shape = RoundedCornerShape(22.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 120.dp)
+                .clip(shape)
+                .background(ComposeColor.White.copy(alpha = 0.06f)),
+        ) {
+            Icon(
+                imageVector = BookmarkFilled,
+                contentDescription = null,
+                tint = ComposeColor.White.copy(alpha = 0.14f),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 22.dp)
+                    .size(92.dp),
+            )
+            Column(Modifier.padding(horizontal = 22.dp, vertical = 22.dp)) {
+                Text(
+                    text = stringResource(com.example.movie.R.string.nav_saved),
+                    color = ComposeColor.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 20.sp,
+                    lineHeight = 26.sp,
+                )
+                Text(
+                    text = stringResource(com.example.movie.R.string.library_watch_empty),
+                    modifier = Modifier.padding(top = 8.dp, end = 108.dp),
+                    color = CinemaMuted,
+                    fontSize = 16.sp,
+                    lineHeight = 21.sp,
+                )
+            }
+        }
     }
 }

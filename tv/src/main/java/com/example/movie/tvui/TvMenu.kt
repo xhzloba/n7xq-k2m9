@@ -9,6 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +43,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -78,6 +79,7 @@ internal enum class TvPlace(
     Cartoon(R.string.catalog_cartoons, "multfilm"),
     CartoonSeries(R.string.catalog_cartoon_series, "multserial"),
     Anime(R.string.catalog_anime, "anime"),
+    Favorites(R.string.nav_saved),
     Kinopoisk(R.string.nav_kinopoisk, mark = R.drawable.ic_nav_kinopoisk, color = Color(0xFFFF6600)),
     Search(R.string.nav_search, icon = ShellIcons.search, color = Color.White),
     Settings(R.string.nav_settings, icon = ShellIcons.settings, color = Color(0xFFD4920A)),
@@ -90,23 +92,35 @@ private enum class TvSlot(
     val color: Color = Color.White,
     val place: TvPlace? = null,
 ) {
-    Home(R.string.nav_home, icon = ShellIcons.home, color = Color(0xFF3B6EF5), place = TvPlace.Home),
-    Catalog(R.string.nav_catalog, icon = ShellIcons.catalog, color = Color(0xFF14A36A)),
-    Kinopoisk(R.string.nav_kinopoisk, mark = R.drawable.ic_nav_kinopoisk, color = Color(0xFFFF6600), place = TvPlace.Kinopoisk),
     Search(R.string.nav_search, icon = ShellIcons.search, color = Color.White, place = TvPlace.Search),
+    Home(R.string.nav_home, icon = ShellIcons.home, color = Color(0xFF3B6EF5), place = TvPlace.Home),
+    Movies(R.string.catalog_movies, icon = ShellIcons.trailers, color = Color(0xFFE25B4A), place = TvPlace.Movie),
+    Series(R.string.catalog_series, icon = ShellIcons.series, color = Color(0xFF7B8CFF), place = TvPlace.Serial),
+    Catalog(R.string.nav_catalog, icon = ShellIcons.catalog, color = Color(0xFF14A36A)),
+    Favorites(R.string.nav_saved, icon = ShellIcons.saved, color = Color(0xFFE0A24A), place = TvPlace.Favorites),
     Settings(R.string.nav_settings, icon = ShellIcons.settings, color = Color(0xFFD4920A), place = TvPlace.Settings),
 }
 
-internal const val TvSlotCount = 5
+internal const val TvSlotCount = 7
 
 internal val TvPlace.slot: Int
     get() = when (this) {
-        TvPlace.Home -> 0
-        TvPlace.Movie, TvPlace.Serial, TvPlace.Cartoon, TvPlace.CartoonSeries, TvPlace.Anime -> 1
-        TvPlace.Kinopoisk -> 2
-        TvPlace.Search -> 3
-        TvPlace.Settings -> 4
+        TvPlace.Search -> 0
+        TvPlace.Home, TvPlace.Kinopoisk -> 1
+        TvPlace.Movie -> 2
+        TvPlace.Serial -> 3
+        TvPlace.Cartoon, TvPlace.CartoonSeries, TvPlace.Anime -> 4
+        TvPlace.Favorites -> 5
+        TvPlace.Settings -> 6
     }
+
+private enum class TvBand(@StringRes val title: Int, val slots: List<TvSlot>) {
+    Search(R.string.nav_search, listOf(TvSlot.Search)),
+    Home(R.string.nav_home, listOf(TvSlot.Home)),
+    Library(R.string.menu_section_library, listOf(TvSlot.Movies, TvSlot.Series, TvSlot.Catalog)),
+    Saved(R.string.nav_saved, listOf(TvSlot.Favorites)),
+    More(R.string.menu_section_more, listOf(TvSlot.Settings)),
+}
 
 private val Kinds = listOf(
     TvPlace.Movie,
@@ -120,12 +134,6 @@ private val IdleInk = Color(0xFFC7C7CC)
 private val PillShape = RoundedCornerShape(percent = 50)
 private val MenuPlate = Color(0xFF0C0C0C)
 private val PlateEdge = Color.White.copy(alpha = 0.16f)
-private val PearlStroke = Brush.linearGradient(
-    0f to Color(0xFFE6E1D8),
-    0.5f to Color(0xFFB4AFA8),
-    1f to Color(0xFFF1EDE6),
-)
-private val ClearStroke = Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
 private val CardWidth = 208.dp
 internal val TvPillStart = 16.dp
 private val PillPad = 5.dp
@@ -256,92 +264,32 @@ internal fun TvSideMenu(
                     .width(CardWidth)
                     .border(1.dp, PlateEdge, PosterShape)
                     .clip(PosterShape)
-                    .background(MenuPlate)
-                    .padding(start = 12.dp, top = 16.dp, end = 12.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .background(MenuPlate),
             ) {
-                TvSlot.entries.forEachIndexed { index, slot ->
-                    val rowFocus = focus[index]
-                    var focused by remember(slot) { mutableStateOf(false) }
-                    val openKind = {
-                        val picked = Kinds.indexOf(current).coerceAtLeast(0)
-                        runCatching { kindFocus[picked].requestFocus() }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .onGloballyPositioned {
-                                if (slot == TvSlot.Catalog) catalogY = it.positionInRoot().y
-                            }
-                            .focusRequester(rowFocus)
-                            .onFocusChanged {
-                                focused = it.isFocused
-                                if (slot == TvSlot.Catalog) catalogRow = it.isFocused
-                            }
-                            .onPreviewKeyEvent { event ->
-                                if (!focused) return@onPreviewKeyEvent false
-                                val native = event.nativeKeyEvent
-                                val right = event.key == Key.DirectionRight
-                                val enter = event.key == Key.DirectionCenter ||
-                                    event.key == Key.Enter ||
-                                    event.key == Key.NumPadEnter
-                                val back = event.key == Key.Back || event.key == Key.Escape
-                                if (!right && !enter && !back) return@onPreviewKeyEvent false
-                                if (event.type != KeyEventType.KeyDown || native.repeatCount > 0 || native.isLongPress) {
-                                    return@onPreviewKeyEvent true
-                                }
-                                when {
-                                    back -> view.post {
-                                        closing = true
-                                        open = false
-                                        onDismiss()
-                                    }
-                                    slot == TvSlot.Catalog && (right || enter) -> openKind()
-                                    right || enter -> slot.place?.let(pickPlace)
-                                }
-                                true
-                            }
-                            .focusProperties {
-                                canFocus = open
-                                left = FocusRequester.Cancel
-                                right = if (slot == TvSlot.Catalog) kindFocus[Kinds.indexOf(current).coerceAtLeast(0)] else FocusRequester.Cancel
-                                if (index == 0) up = FocusRequester.Cancel
-                                if (index == TvSlot.entries.lastIndex) down = FocusRequester.Cancel
-                            }
-                            .focusable()
-                            .border(
-                                width = if (focused) 1.dp else 0.dp,
-                                brush = if (focused) PearlStroke else ClearStroke,
-                                shape = PillShape,
-                            )
-                            .clip(PillShape)
-                            .clickable(
-                                interactionSource = remember(slot) { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {
-                                    if (slot == TvSlot.Catalog) openKind() else slot.place?.let(pickPlace)
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 12.dp),
+                ) {
+                    TvBand.entries.forEach { band ->
+                        BandTitle(band.title)
+                        band.slots.forEach { slot ->
+                            val index = slot.ordinal
+                            SideRow(
+                                slot = slot,
+                                index = index,
+                                current = current,
+                                open = open,
+                                rowFocus = focus[index],
+                                kindFocus = kindFocus,
+                                onCatalogY = { catalogY = it },
+                                onCatalogRow = { catalogRow = it },
+                                onPick = pickPlace,
+                                onDismiss = {
+                                    closing = true
+                                    open = false
+                                    onDismiss()
                                 },
-                            )
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SlotGlyph(slot, if (slot.owns(current) || focused) slot.color else IdleInk, 20.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(slot.label),
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (slot == TvSlot.Catalog) {
-                            Icon(
-                                imageVector = ShellIcons.chevron,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.9f),
-                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -385,25 +333,21 @@ internal fun TvSideMenu(
                                         return@onPreviewKeyEvent true
                                     }
                                     when {
-                                        back -> runCatching { focus[TvSlot.Catalog.ordinal].requestFocus() }
+                                        back -> runCatching { focus[TvPlace.Cartoon.slot].requestFocus() }
                                         ok -> commit()
                                     }
                                     true
                                 }
                                 .focusProperties {
                                     canFocus = flyout
-                                    left = focus[TvSlot.Catalog.ordinal]
+                                    left = focus[TvPlace.Cartoon.slot]
                                     right = FocusRequester.Cancel
                                     if (index == 0) up = FocusRequester.Cancel
                                     if (index == Kinds.lastIndex) down = FocusRequester.Cancel
                                 }
                                 .focusable()
-                                .border(
-                                    width = if (focused) 1.dp else 0.dp,
-                                    brush = if (focused) PearlStroke else ClearStroke,
-                                    shape = PillShape,
-                                )
                                 .clip(PillShape)
+                                .background(if (focused) Color.White else Color.Transparent)
                                 .clickable(
                                     interactionSource = remember(kind) { MutableInteractionSource() },
                                     indication = null,
@@ -414,8 +358,8 @@ internal fun TvSideMenu(
                         ) {
                             Text(
                                 text = stringResource(kind.label),
-                                color = Color.White,
-                                fontSize = 13.sp,
+                                color = if (focused) Color(0xFF141414) else Color.White,
+                                fontSize = 12.sp,
                                 fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
                             )
@@ -427,8 +371,130 @@ internal fun TvSideMenu(
     }
 }
 
+@Composable
+private fun BandTitle(@StringRes title: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(title),
+            color = Color(0xFF8E8E93),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.14f)),
+        )
+    }
+}
+
+@Composable
+private fun SideRow(
+    slot: TvSlot,
+    index: Int,
+    current: TvPlace,
+    open: Boolean,
+    rowFocus: FocusRequester,
+    kindFocus: List<FocusRequester>,
+    onCatalogY: (Float) -> Unit,
+    onCatalogRow: (Boolean) -> Unit,
+    onPick: (TvPlace) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var focused by remember(slot) { mutableStateOf(false) }
+    val view = LocalView.current
+    val ink = if (focused) Color(0xFF141414) else Color.White
+    val glyph = if (focused) ink else if (slot.owns(current)) slot.color else IdleInk
+    val openKind = {
+        val picked = Kinds.indexOf(current).coerceAtLeast(0)
+        runCatching { kindFocus[picked].requestFocus() }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .onGloballyPositioned {
+                if (slot == TvSlot.Catalog) onCatalogY(it.positionInRoot().y)
+            }
+            .focusRequester(rowFocus)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (slot == TvSlot.Catalog) onCatalogRow(it.isFocused)
+            }
+            .onPreviewKeyEvent { event ->
+                if (!focused) return@onPreviewKeyEvent false
+                val native = event.nativeKeyEvent
+                val right = event.key == Key.DirectionRight
+                val enter = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter
+                val back = event.key == Key.Back || event.key == Key.Escape
+                if (!right && !enter && !back) return@onPreviewKeyEvent false
+                if (event.type != KeyEventType.KeyDown || native.repeatCount > 0 || native.isLongPress) {
+                    return@onPreviewKeyEvent true
+                }
+                when {
+                    back -> view.post(onDismiss)
+                    slot == TvSlot.Catalog && (right || enter) -> openKind()
+                    right || enter -> slot.place?.let(onPick)
+                }
+                true
+            }
+            .focusProperties {
+                canFocus = open
+                left = FocusRequester.Cancel
+                right = if (slot == TvSlot.Catalog) kindFocus[Kinds.indexOf(current).coerceAtLeast(0)] else FocusRequester.Cancel
+                if (index == 0) up = FocusRequester.Cancel
+                if (index == TvSlot.entries.lastIndex) down = FocusRequester.Cancel
+            }
+            .focusable()
+            .clip(PillShape)
+            .background(if (focused) Color.White else Color.Transparent)
+            .clickable(
+                interactionSource = remember(slot) { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    if (slot == TvSlot.Catalog) openKind() else slot.place?.let(onPick)
+                },
+            )
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SlotGlyph(slot, glyph, 18.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = stringResource(slot.label),
+            color = ink,
+            fontSize = 13.sp,
+            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        if (slot == TvSlot.Catalog) {
+            Icon(
+                imageVector = ShellIcons.chevron,
+                contentDescription = null,
+                tint = if (focused) ink else Color.White.copy(alpha = 0.9f),
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
 private fun TvSlot.owns(place: TvPlace): Boolean = when (this) {
-    TvSlot.Catalog -> place.kind != null
+    TvSlot.Movies -> place == TvPlace.Movie
+    TvSlot.Series -> place == TvPlace.Serial
+    TvSlot.Catalog -> place == TvPlace.Cartoon ||
+        place == TvPlace.CartoonSeries ||
+        place == TvPlace.Anime
     else -> this.place == place
 }
 

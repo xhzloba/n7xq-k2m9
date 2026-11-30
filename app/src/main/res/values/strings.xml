@@ -402,6 +402,9 @@
     <string name="kp_rank_up">Место %1$d, вверх на %2$d</string>
     <string name="kp_rank_down">Место %1$d, вниз на %2$d</string>
     <string name="nav_favorites">Мое</string>
+    <string name="nav_saved">Избранное</string>
+    <string name="menu_section_library">Библиотека</string>
+    <string name="menu_section_more">Ещё</string>
     <string name="nav_alerts">Уведомление</string>
     <string name="favorites_watched">Просмотрено</string>
     <string name="favorites_actors">Актеры</string>

@@ -88,6 +88,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal class TvWatchAction(
     val open: Boolean,
+    val wide: Boolean = true,
     val onOpen: () -> Unit,
 )
 
