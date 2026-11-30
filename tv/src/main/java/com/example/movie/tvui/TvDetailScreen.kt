@@ -96,7 +96,7 @@ internal class DetailSpot {
 private class DetailPin(var top: Boolean, var freeze: Boolean = false)
 
 private val CastPhoto = 128.dp
-private val PosterH = 200.dp
+private val PosterH = 176.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

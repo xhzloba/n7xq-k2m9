@@ -7,11 +7,19 @@ import androidx.compose.animation.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import com.example.movie.presentation.detail.drawPlexWash
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -65,6 +73,57 @@ internal class TvWashMotion(
             launch { bottomLeft.animateTo(wash.bottomLeft, spec) }
         }
     }
+}
+
+private const val WashBufferWidth = 640
+
+/** Тот же `drawPlexWash` в буфере 640px. Слой растягивается на экран, 4K кадр не считается. */
+@Composable
+internal fun TvWashFill(
+    wash: PosterWash,
+    modifier: Modifier = Modifier,
+    alpha: Float = 1f,
+    intensity: Float = 1f,
+) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .layout { measurable, constraints ->
+                val fullW = constraints.maxWidth
+                val fullH = constraints.maxHeight
+                if (fullW <= 0 || fullH <= 0) {
+                    layout(0, 0) {}
+                } else {
+                    val bufferW = WashBufferWidth.coerceAtMost(fullW)
+                    val bufferH = (bufferW.toFloat() * fullH / fullW).toInt().coerceIn(1, fullH)
+                    val placeable = measurable.measure(Constraints.fixed(bufferW, bufferH))
+                    layout(fullW, fullH) {
+                        placeable.placeWithLayer(0, 0) {
+                            scaleX = fullW / bufferW.toFloat()
+                            scaleY = fullH / bufferH.toFloat()
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            this.alpha = alpha
+                            clip = false
+                        }
+                    }
+                }
+            }
+            .drawBehind { drawPlexWash(wash, 1f, intensity) },
+    )
+}
+
+@Composable
+internal fun TvMotionWash(motion: TvWashMotion, intensity: Float = 1f) {
+    TvWashFill(motion.current(), intensity = intensity)
+}
+
+@Composable
+internal fun TvBackdropWash(
+    backdrop: TvBackdrop,
+    alpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    TvWashFill(backdrop.wash, modifier, alpha)
 }
 
 internal fun Movie.washSource(fromBackdrop: Boolean): String? = if (fromBackdrop) {

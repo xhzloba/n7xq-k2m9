@@ -65,7 +65,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -100,7 +99,6 @@ import coil.size.Scale
 import com.example.movie.R
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.Movie
-import com.example.movie.presentation.detail.drawPlexWash
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.ui.theme.PosterShape
@@ -229,7 +227,7 @@ internal fun TvHomeScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = if (visible) 1f else 0f }
+            .then(if (visible) Modifier else Modifier.graphicsLayer { alpha = 0f })
             .onPreviewKeyEvent { event ->
                 if (!visible || hold) return@onPreviewKeyEvent false
                 val native = event.nativeKeyEvent
@@ -293,7 +291,7 @@ internal fun TvHomeScreen(
                 .align(Alignment.TopStart)
                 .padding(start = TvRailInset, top = 52.dp),
         )
-        val posterH = (maxHeight * 0.36f).coerceIn(152.dp, 240.dp)
+        val posterH = (maxHeight * 0.32f).coerceIn(136.dp, 216.dp)
         val rowHeight = posterH + 50.dp + RowGap
         val stageHeight = rowHeight + TitleHeight + 6.dp + posterH * 0.16f - 26.dp
         val density = LocalDensity.current
@@ -341,7 +339,7 @@ private fun TvWashLayer(motion: TvWashMotion, backdrop: TvBackdrop, visible: Boo
     SideEffect {
         if (visible) backdrop.wash = wash
     }
-    Box(Modifier.fillMaxSize().drawBehind { drawPlexWash(wash, 1f) })
+    TvWashFill(wash)
 }
 
 private class PosterWashCache(
@@ -1061,7 +1059,6 @@ internal fun TvDetailPage(
     val motion = remember(movie.id) {
         if (seedWash) TvWashMotion(backdrop.wash) else TvWashMotion()
     }
-    val wash = motion.current()
     DisposableEffect(Unit) { onDispose { onWatching(false) } }
     val facts = remember { mutableStateMapOf<String, HeroFacts>() }
     LaunchedEffect(movie.id, movie.backdropUrl, movie.posterUrl, fromFrame) {
@@ -1070,7 +1067,7 @@ internal fun TvDetailPage(
     }
     val frameUrl = movie.backdropUrl?.takeIf { it.isNotBlank() } ?: movie.posterUrl
     BoxWithConstraints(modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().drawBehind { drawPlexWash(wash, 1f) })
+        TvMotionWash(motion)
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
         val textW = (maxWidth * 0.50f - TvRailInset).coerceIn(240.dp, 560.dp)

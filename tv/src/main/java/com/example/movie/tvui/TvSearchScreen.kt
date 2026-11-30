@@ -185,15 +185,15 @@ internal fun TvSearchScreen(
                 contentPadding = PaddingValues(end = 48.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp),
+                    .height(186.dp),
             ) {
                 itemsIndexed(results, key = { index, item -> "${item.id}#$index" }) { index, item ->
                     val focus = posters[index]
                     var focused by remember(item.id) { mutableStateOf(false) }
                     Box(
                         modifier = Modifier
-                            .width(128.dp)
-                            .height(188.dp)
+                            .width(112.dp)
+                            .height(164.dp)
                             .focusRequester(focus)
                             .onFocusChanged {
                                 focused = it.isFocused

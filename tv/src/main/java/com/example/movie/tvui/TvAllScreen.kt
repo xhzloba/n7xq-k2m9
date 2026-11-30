@@ -42,7 +42,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -80,7 +79,6 @@ import com.example.movie.presentation.home.ShelfPages
 import com.example.movie.di.AppContainer
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.Movie
-import com.example.movie.presentation.detail.drawPlexWash
 import com.example.movie.presentation.palette.PosterWash
 import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.presentation.shell.ShellIcons
@@ -182,7 +180,6 @@ internal fun TvAllPage(
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val blur = settings.tvAllUltraBlur
     val motion = remember { TvWashMotion(ShelfWash) }
-    val wash = if (blur) motion.current() else ShelfWash
     val washes = remember { HashMap<String, PosterWash>() }
     LaunchedEffect(blur, posterTarget, movies.getOrNull(posterTarget)?.posterUrl) {
         if (!blur) return@LaunchedEffect
@@ -260,6 +257,12 @@ internal fun TvAllPage(
         }
     }
 
+    Box(modifier) {
+    if (blur) {
+        TvMotionWash(motion)
+    } else {
+        TvWashFill(ShelfWash, intensity = 0.7f)
+    }
     CompositionLocalProvider(LocalBringIntoViewSpec provides edge) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(GridColumns),
@@ -267,9 +270,8 @@ internal fun TvAllPage(
         contentPadding = PaddingValues(start = TvRailInset, end = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(26.dp),
         verticalArrangement = Arrangement.spacedBy(GridGap),
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .drawBehind { drawPlexWash(wash, 1f, intensity = if (blur) 1f else 0.7f) }
             .onPreviewKeyEvent { event ->
                 if (hold) return@onPreviewKeyEvent false
                 if (event.key != Key.Back && event.key != Key.Escape) return@onPreviewKeyEvent false
@@ -335,6 +337,7 @@ internal fun TvAllPage(
                     },
                 )
         }
+    }
     }
     }
 }

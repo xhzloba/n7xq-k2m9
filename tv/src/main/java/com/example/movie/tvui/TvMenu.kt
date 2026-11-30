@@ -37,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -62,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.example.movie.R
-import com.example.movie.presentation.detail.drawPlexWash
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.ui.theme.PosterShape
 import kotlinx.coroutines.delay
@@ -216,12 +214,13 @@ internal fun TvSideMenu(
             }
             .onGloballyPositioned { originY = it.positionInRoot().y },
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = shown }
-                .drawBehind { drawPlexWash(backdrop.wash, 0.74f) },
-        )
+        if (open || shown > 0.001f) {
+            TvBackdropWash(
+                backdrop = backdrop,
+                alpha = shown * 0.74f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         if (!plateLive) {
             Column(
                 modifier = Modifier
