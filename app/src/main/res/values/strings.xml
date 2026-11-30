@@ -245,6 +245,7 @@
     <string name="notice_watched_series_off">Сериал убран из просмотренного</string>
     <string name="notice_folder_add">Добавлено в «%1$s»</string>
     <string name="notice_folder_remove">Убрано из «%1$s»</string>
+    <string name="notice_tv_saved">Добавлено в избранное</string>
     <string name="notice_favorite_movie">Фильм добавлен в «Буду смотреть»</string>
     <string name="notice_favorite_series">Сериал добавлен в «Буду смотреть»</string>
     <string name="notice_favorite_movie_off">Фильм убран из «Буду смотреть»</string>

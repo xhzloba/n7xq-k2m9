@@ -546,6 +546,11 @@ internal fun TvDetailColumn(
                                 ?: loaded?.backdrops?.firstOrNull { it.isNotBlank() }
                             container.favorites.toggle(movie.toSaved().copy(backdropUrl = still))
                             container.watched.remove(movie.id)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.notice_tv_saved),
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         } else {
                             container.favorites.remove(movie.id)
                         }

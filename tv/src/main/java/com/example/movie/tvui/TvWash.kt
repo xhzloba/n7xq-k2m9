@@ -41,6 +41,10 @@ internal class TvBackdrop {
             bottomLeft = Color(0xFF101014),
         ),
     )
+
+    /** Фильм, для которого `settled` уже посчитан. Анимация на экране может ещё не доехать. */
+    var washFor: String? = null
+    var settled: PosterWash? = null
 }
 
 internal class TvWashMotion(

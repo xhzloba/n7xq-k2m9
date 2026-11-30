@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.example.movie.R
@@ -213,6 +214,8 @@ internal fun TvHomeScreen(
                 cache[key] = PosterWashCache(url, wash)
             }
         } ?: return@LaunchedEffect
+        backdrop.washFor = key
+        backdrop.settled = next
         motion.glide(next, 760, EaseInOut)
     }
 
@@ -270,14 +273,7 @@ internal fun TvHomeScreen(
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
         val backdropRequest = remember(frameUrl) {
-            frameUrl?.let { url ->
-                ImageRequest.Builder(context)
-                    .data(url)
-                    .size(1280, 720)
-                    .scale(Scale.FILL)
-                    .crossfade(false)
-                    .build()
-            }
+            frameUrl?.let { tvFrameRequest(context, it) }
         }
         if (backdropRequest != null) {
             AsyncImage(
@@ -350,6 +346,18 @@ private fun TvWashLayer(motion: TvWashMotion, backdrop: TvBackdrop, visible: Boo
         if (visible) backdrop.wash = wash
     }
     TvWashFill(wash)
+}
+
+private fun tvFrameRequest(context: android.content.Context, url: String): ImageRequest {
+    val key = MemoryCache.Key(url)
+    return ImageRequest.Builder(context)
+        .data(url)
+        .size(1280, 720)
+        .scale(Scale.FILL)
+        .memoryCacheKey(key)
+        .placeholderMemoryCacheKey(key)
+        .crossfade(false)
+        .build()
 }
 
 private class PosterWashCache(
@@ -1078,34 +1086,35 @@ internal fun TvDetailPage(
         if (still == null || still == movie.backdropUrl) movie else movie.copy(backdropUrl = still)
     }
     LaunchedEffect(shown.id, shown.backdropUrl, shown.posterUrl, fromFrame) {
-        val next = shown.extractTvWash(context, fromFrame) ?: return@LaunchedEffect
+        val key = "${shown.id}|$fromFrame|${shown.washSource(fromFrame)}"
+        val known = if (backdrop.washFor == key) backdrop.settled else null
+        val next = known ?: shown.extractTvWash(context, fromFrame)?.also { wash ->
+            backdrop.washFor = key
+            backdrop.settled = wash
+        } ?: return@LaunchedEffect
         motion.glide(next)
     }
     val frameUrl = shown.backdropUrl?.takeIf { it.isNotBlank() } ?: shown.posterUrl
+    val frameRequest = remember(frameUrl) {
+        frameUrl?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it) }
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         TvMotionWash(motion)
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
         val textW = (maxWidth * 0.50f - TvRailInset).coerceIn(240.dp, 560.dp)
-        AnimatedContent(
-            targetState = frameUrl,
-            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-            contentAlignment = Alignment.TopEnd,
-            label = "detail-backdrop",
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .width(backdropW)
-                .height(backdropH),
-        ) { url ->
-            if (!url.isNullOrBlank()) {
-                AsyncImage(
-                    model = url,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.CenterEnd,
-                    modifier = Modifier.fillMaxSize().cornerFade(),
-                )
-            }
+        if (frameRequest != null) {
+            AsyncImage(
+                model = frameRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .width(backdropW)
+                    .height(backdropH)
+                    .cornerFade(),
+            )
         }
         TvDetailColumn(
             movie = movie,
