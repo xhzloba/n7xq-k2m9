@@ -151,7 +151,14 @@ internal fun Movie.washSource(fromBackdrop: Boolean): String? = if (fromBackdrop
 /** UltraPlex тем же `plexWash`, что на мобилке. По кадру — backdrop, без него постер. Выключено — постер. */
 internal suspend fun Movie.extractTvWash(context: Context, fromBackdrop: Boolean): PosterWash? {
     val url = washSource(fromBackdrop) ?: return null
-    return context.tvWashOf(url, frame = fromBackdrop && url == backdropUrl)
+    val primary = context.tvWashOf(url, frame = fromBackdrop && url == backdropUrl)
+    if (primary != null) return primary
+    val other = if (fromBackdrop) {
+        posterUrl?.takeIf { it.isNotBlank() && it != url }
+    } else {
+        backdropUrl?.takeIf { it.isNotBlank() && it != url }
+    } ?: return null
+    return context.tvWashOf(other, frame = false)
 }
 
 internal suspend fun Context.tvWashOf(url: String, frame: Boolean): PosterWash? {

@@ -171,7 +171,7 @@ internal fun TvHomeScreen(
     val shown = if (railEmpty) null else movie ?: held
     var settled by remember { mutableStateOf(shown) }
     var settledNeighbors by remember { mutableStateOf<List<Movie>>(emptyList()) }
-    LaunchedEffect(shown?.id) {
+    LaunchedEffect(pick, shown?.id) {
         if (shown == null) {
             settled = null
             settledNeighbors = emptyList()
@@ -222,7 +222,10 @@ internal fun TvHomeScreen(
         motion.glide(next, 760, EaseInOut)
     }
 
-    val frameUrl = settled?.backdropUrl?.takeIf { it.isNotBlank() } ?: settled?.posterUrl
+    val heroBackdrop = settled?.backdropUrl?.takeIf { it.isNotBlank() }
+    val heroPoster = settled?.posterUrl?.takeIf { it.isNotBlank() }
+    var heroFailed by remember(settled?.id) { mutableStateOf(false) }
+    val frameUrl = if (heroFailed) heroPoster else heroBackdrop ?: heroPoster
 
     var lastRailStep by remember { mutableLongStateOf(0L) }
     val shift = remember { Animatable(activeIndex.toFloat()) }
@@ -284,6 +287,7 @@ internal fun TvHomeScreen(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.CenterEnd,
+                onError = { if (heroBackdrop != null && frameUrl == heroBackdrop) heroFailed = true },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .width(backdropW)
@@ -849,10 +853,16 @@ private fun TvRailRow(
                         indication = null,
                         onClick = { if (rail.failed) onRetry() },
                     ),
-                contentAlignment = Alignment.CenterStart,
             ) {
                 if (rail.ready) {
-                    Text(message, color = Color.White.copy(alpha = 0.7f), fontSize = 15.sp)
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(start = inset, end = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(message, color = Color.White.copy(alpha = 0.7f), fontSize = 15.sp)
+                    }
                 } else {
                     Row(
                         modifier = Modifier
@@ -909,7 +919,7 @@ private fun TvRailRow(
                             .focusRequester(requesters[index])
                             .onFocusChanged {
                                 focused = it.isFocused
-                                if (it.isFocused && active && !hold && pinned[0] < 0) onPick(index)
+                                if (it.isFocused && active && !hold) onPick(index)
                             }
                             .onPreviewKeyEvent { event ->
                                 if (!focused) return@onPreviewKeyEvent false
