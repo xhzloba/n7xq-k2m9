@@ -45,6 +45,9 @@ internal class TvBackdrop {
     /** Фильм, для которого `settled` уже посчитан. Анимация на экране может ещё не доехать. */
     var washFor: String? = null
     var settled: PosterWash? = null
+
+    /** Цвет постера в полном списке. Деталка стартует с него и доезжает до кадра. */
+    var posterHold: PosterWash? = null
 }
 
 internal class TvWashMotion(
@@ -75,6 +78,15 @@ internal class TvWashMotion(
             launch { topRight.animateTo(wash.topRight, spec) }
             launch { bottomRight.animateTo(wash.bottomRight, spec) }
             launch { bottomLeft.animateTo(wash.bottomLeft, spec) }
+        }
+    }
+
+    suspend fun snap(wash: PosterWash) {
+        coroutineScope {
+            launch { topLeft.snapTo(wash.topLeft) }
+            launch { topRight.snapTo(wash.topRight) }
+            launch { bottomRight.snapTo(wash.bottomRight) }
+            launch { bottomLeft.snapTo(wash.bottomLeft) }
         }
     }
 }
@@ -139,9 +151,12 @@ internal fun Movie.washSource(fromBackdrop: Boolean): String? = if (fromBackdrop
 /** UltraPlex тем же `plexWash`, что на мобилке. По кадру — backdrop, без него постер. Выключено — постер. */
 internal suspend fun Movie.extractTvWash(context: Context, fromBackdrop: Boolean): PosterWash? {
     val url = washSource(fromBackdrop) ?: return null
-    val frame = fromBackdrop && url == backdropUrl
-    val result = context.imageLoader.execute(
-        ImageRequest.Builder(context)
+    return context.tvWashOf(url, frame = fromBackdrop && url == backdropUrl)
+}
+
+internal suspend fun Context.tvWashOf(url: String, frame: Boolean): PosterWash? {
+    val result = imageLoader.execute(
+        ImageRequest.Builder(this)
             .data(url)
             .allowHardware(false)
             .size(if (frame) 480 else 160, if (frame) 270 else 240)

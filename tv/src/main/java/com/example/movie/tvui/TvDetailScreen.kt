@@ -128,6 +128,7 @@ internal fun TvDetailColumn(
     spot: DetailSpot,
     live: Boolean = true,
     onLoaded: (MovieDetail) -> Unit,
+    onMiss: () -> Unit = {},
     header: @Composable (Modifier, MovieDetail?, TvWatchAction, List<TvRoundAction>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -166,7 +167,11 @@ internal fun TvDetailColumn(
     }
     var detail by remember(movie.id) { mutableStateOf(detailCache[movie.id]) }
     LaunchedEffect(movie.id) {
-        val loaded = container.getMovieDetail(movie.id).getOrNull() ?: return@LaunchedEffect
+        val loaded = container.getMovieDetail(movie.id).getOrNull()
+        if (loaded == null) {
+            onMiss()
+            return@LaunchedEffect
+        }
         detailCache[movie.id] = loaded
         detail = loaded
         onLoaded(loaded)

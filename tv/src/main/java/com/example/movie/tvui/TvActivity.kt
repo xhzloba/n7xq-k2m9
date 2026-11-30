@@ -329,7 +329,9 @@ private fun TvShell(model: TvHomeViewModel) {
                 menuFocus = anchor,
                 posterTarget = posterTarget,
                 menuFocused = menuFocused,
+                hold = detailMovie != null,
                 onReachMenu = { reach++ },
+                onOpenMovie = showDetail,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(2f),
@@ -356,6 +358,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 onClose = closeShelf,
                 backGuard = backGuard,
                 hold = detailMovie != null,
+                backdrop = backdrop,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(3f),
@@ -388,7 +391,8 @@ private fun TvShell(model: TvHomeViewModel) {
                 visible = true,
                 menuFocused = menuFocused,
                 onReachMenu = { reach++ },
-                seedWash = shelf == null,
+                seedWash = shelf == null && place != TvPlace.Search,
+                posterFirst = place == TvPlace.Search || shelf != null,
                 backdrop = backdrop,
                 onWatching = { watching = it },
                 onClose = closeDetail,

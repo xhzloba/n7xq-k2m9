@@ -103,6 +103,8 @@ import com.example.movie.domain.model.Movie
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.ui.theme.PosterShape
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -202,7 +204,8 @@ internal fun TvHomeScreen(
     val fromFrame = settings.plexBackdrop
     val motion = remember { TvWashMotion() }
     val cache = remember { HashMap<String, PosterWashCache>() }
-    LaunchedEffect(settled?.id, settled?.backdropUrl, settled?.posterUrl, fromFrame) {
+    LaunchedEffect(visible, settled?.id, settled?.backdropUrl, settled?.posterUrl, fromFrame) {
+        if (!visible) return@LaunchedEffect
         val item = settled ?: return@LaunchedEffect
         val url = item.washSource(fromFrame)
         val key = "${item.id}|$fromFrame|$url"
@@ -347,6 +350,9 @@ private fun TvWashLayer(motion: TvWashMotion, backdrop: TvBackdrop, visible: Boo
     }
     TvWashFill(wash)
 }
+
+private fun String.stillFile(): String =
+    substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
 
 private fun tvFrameRequest(context: android.content.Context, url: String): ImageRequest {
     val key = MemoryCache.Key(url)
@@ -1064,6 +1070,7 @@ internal fun TvDetailPage(
     onOpenMovie: (Movie) -> Unit,
     onReachMenu: () -> Unit,
     seedWash: Boolean,
+    posterFirst: Boolean = false,
     backdrop: TvBackdrop,
     onWatching: (Boolean) -> Unit = {},
     onClose: () -> Unit,
@@ -1075,20 +1082,99 @@ internal fun TvDetailPage(
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val fromFrame = settings.plexBackdrop
     val motion = remember(movie.id) {
-        if (seedWash) TvWashMotion(backdrop.wash) else TvWashMotion()
+        val held = if (posterFirst) backdrop.posterHold else null
+        when {
+            held != null -> TvWashMotion(held)
+            seedWash && !posterFirst -> TvWashMotion(backdrop.wash)
+            else -> TvWashMotion()
+        }
     }
     DisposableEffect(Unit) { onDispose { onWatching(false) } }
     val facts = remember { mutableStateMapOf<String, HeroFacts>() }
     var detailBackdrop by remember(movie.id) { mutableStateOf<String?>(null) }
+    var detailReady by remember(movie.id) { mutableStateOf(false) }
+    var posterApplied by remember(movie.id) { mutableStateOf(false) }
     val shown = remember(movie, detailBackdrop) {
         val own = movie.backdropUrl?.takeIf { it.isNotBlank() }
         val still = own ?: detailBackdrop?.takeIf { it.isNotBlank() }
         if (still == null || still == movie.backdropUrl) movie else movie.copy(backdropUrl = still)
     }
-    LaunchedEffect(shown.id, shown.backdropUrl, shown.posterUrl, fromFrame) {
-        val key = "${shown.id}|$fromFrame|${shown.washSource(fromFrame)}"
+    LaunchedEffect(posterFirst, movie.id, movie.posterUrl, movie.backdropUrl, fromFrame) {
+        if (!posterFirst) return@LaunchedEffect
+        val poster = movie.posterUrl?.takeIf { it.isNotBlank() }
+        val frame = if (fromFrame) {
+            movie.backdropUrl?.takeIf { it.isNotBlank() && it != poster }
+        } else {
+            null
+        }
+        coroutineScope {
+            val posterWash = async {
+                if (posterApplied || poster == null || backdrop.posterHold != null) {
+                    null
+                } else {
+                    context.tvWashOf(poster, frame = false)
+                }
+            }
+            val frameWash = async {
+                val url = frame ?: return@async null
+                val key = "${movie.id}|$fromFrame|$url"
+                if (backdrop.washFor == key) {
+                    backdrop.settled
+                } else {
+                    context.tvWashOf(url, frame = true)?.also { wash ->
+                        backdrop.washFor = key
+                        backdrop.settled = wash
+                    }
+                }
+            }
+            posterWash.await()?.let { wash ->
+                motion.snap(wash)
+                posterApplied = true
+            }
+            frameWash.await()?.let { wash -> motion.glide(wash) }
+        }
+    }
+    LaunchedEffect(posterFirst, movie.id, detailBackdrop, fromFrame) {
+        if (!posterFirst || !fromFrame) return@LaunchedEffect
+        val poster = movie.posterUrl?.takeIf { it.isNotBlank() }
+        val catalog = movie.backdropUrl?.takeIf { it.isNotBlank() && it != poster }
+        if (catalog != null) return@LaunchedEffect
+        val frame = detailBackdrop?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val key = "${movie.id}|$fromFrame|$frame"
+        val next = (if (backdrop.washFor == key) backdrop.settled else null)
+            ?: context.tvWashOf(frame, frame = true)?.also { wash ->
+                backdrop.washFor = key
+                backdrop.settled = wash
+            }
+            ?: return@LaunchedEffect
+        motion.glide(next)
+    }
+    LaunchedEffect(movie.id, movie.backdropUrl, movie.posterUrl, fromFrame, detailReady, detailBackdrop) {
+        if (posterFirst) return@LaunchedEffect
+        val poster = movie.posterUrl?.takeIf { it.isNotBlank() }
+        val catalog = movie.backdropUrl?.takeIf { it.isNotBlank() && it != poster }
+        val frame = detailBackdrop?.takeIf { it.isNotBlank() } ?: catalog
+        val url = when {
+            !fromFrame -> poster ?: movie.backdropUrl?.takeIf { it.isNotBlank() }
+            frame != null -> frame
+            detailReady -> poster
+            else -> null
+        } ?: return@LaunchedEffect
+        val key = "${movie.id}|$fromFrame|$url"
         val known = if (backdrop.washFor == key) backdrop.settled else null
-        val next = known ?: shown.extractTvWash(context, fromFrame)?.also { wash ->
+        if (known != null) {
+            motion.glide(known)
+            return@LaunchedEffect
+        }
+        val previous = backdrop.washFor
+            ?.takeIf { it.startsWith("${movie.id}|$fromFrame|") }
+            ?.substringAfterLast('|')
+        // Тот же кадр в original не перекрашиваем, но доезжаем до уже посчитанного цвета.
+        if (fromFrame && previous != null && previous.stillFile() == url.stillFile()) {
+            backdrop.settled?.let { motion.glide(it) }
+            return@LaunchedEffect
+        }
+        val next = context.tvWashOf(url, frame = fromFrame && url != poster)?.also { wash ->
             backdrop.washFor = key
             backdrop.settled = wash
         } ?: return@LaunchedEffect
@@ -1126,8 +1212,10 @@ internal fun TvDetailPage(
             onClose = onClose,
             backGuard = backGuard,
             spot = spot,
+            onMiss = { detailReady = true },
             onLoaded = { loaded ->
                 detailBackdrop = loaded.backdrops.firstOrNull { it.isNotBlank() }
+                detailReady = true
                 facts[movie.id] = HeroFacts(
                     runtime = loaded.runtimeMinutes,
                     logo = loaded.logoUrl?.takeIf { it.isNotBlank() } ?: movie.logoUrl,

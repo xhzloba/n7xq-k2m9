@@ -379,6 +379,8 @@
     <string name="search">Поиск</string>
     <string name="exit_press_again">Нажмите ещё раз, чтобы выйти</string>
     <string name="search_hint">Поиск в AmigoPlay</string>
+    <string name="search_empty">Ничего не нашлось</string>
+    <string name="search_space">пробел</string>
     <string name="search_cancel">Отмена</string>
     <string name="search_recent">Последние запросы</string>
     <string name="search_popular">Популярное</string>
@@ -386,6 +388,7 @@
     <string name="search_clear_query">Очистить запрос</string>
     <string name="search_close">Закрыть поиск</string>
     <string name="search_voice">Голосовой поиск</string>
+    <string name="search_voice_listen">Говорите…</string>
     <string name="search_voice_unavailable">Голосовой ввод недоступен на устройстве</string>
     <string name="search_voice_permission">Нужен доступ к микрофону</string>
     <string name="search_voice_failed">Не удалось распознать речь</string>

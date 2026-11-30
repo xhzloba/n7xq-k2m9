@@ -29,7 +29,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -156,6 +158,7 @@ internal fun TvAllPage(
     onClose: () -> Unit,
     backGuard: LongArray,
     hold: Boolean = false,
+    backdrop: TvBackdrop,
     modifier: Modifier = Modifier,
 ) {
     val container = LocalAppContainer.current
@@ -181,6 +184,13 @@ internal fun TvAllPage(
     val blur = settings.tvAllUltraBlur
     val motion = remember { TvWashMotion(ShelfWash) }
     val washes = remember { HashMap<String, PosterWash>() }
+    val liveWash = motion.current()
+    DisposableEffect(Unit) {
+        onDispose { backdrop.posterHold = null }
+    }
+    SideEffect {
+        backdrop.posterHold = if (blur) liveWash else null
+    }
     LaunchedEffect(blur, posterTarget, movies.getOrNull(posterTarget)?.posterUrl) {
         if (!blur) return@LaunchedEffect
         val item = movies.getOrNull(posterTarget) ?: return@LaunchedEffect
