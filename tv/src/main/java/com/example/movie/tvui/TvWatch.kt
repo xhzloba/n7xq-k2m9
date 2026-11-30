@@ -7,6 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,9 +62,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import android.widget.ImageView
 import com.example.movie.R
-import com.example.movie.data.cast.CastProxy
 import com.example.movie.data.player.WatchCodec
 import com.example.movie.data.player.WatchKind
 import com.example.movie.data.player.WatchManifest
@@ -75,7 +80,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 internal class TvWatchAction(
     val open: Boolean,
@@ -93,7 +100,6 @@ internal fun TvWatchPlate(
     val container = LocalAppContainer.current
     val failedText = stringResource(R.string.tv_watch_error)
     val noPlayer = stringResource(R.string.tv_watch_no_player)
-    val chooserTitle = stringResource(R.string.tv_watch_open)
     var loading by remember(movieId) { mutableStateOf(true) }
     var failed by remember(movieId) { mutableStateOf(false) }
     var pageUrl by remember(movieId) { mutableStateOf<String?>(null) }
@@ -103,6 +109,8 @@ internal fun TvWatchPlate(
     var voiceOrder by remember(movieId) { mutableStateOf<List<Int>>(emptyList()) }
     var voice by remember(movieId) { mutableIntStateOf(0) }
     var note by remember(movieId) { mutableStateOf<String?>(null) }
+    var opening by remember(movieId) { mutableStateOf(false) }
+    var offer by remember(movieId) { mutableStateOf<StreamOpen.Choose?>(null) }
     val plateFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     val autoFocus = remember { FocusRequester() }
@@ -113,7 +121,6 @@ internal fun TvWatchPlate(
         userClose[0] = true
         onClose()
     }
-    BackHandler(onBack = ::close)
     DisposableEffect(movieId) {
         onDispose {
             if (userClose[0]) TvStreamBridge.shutdown(context)
@@ -123,6 +130,7 @@ internal fun TvWatchPlate(
         loading = true
         failed = false
         note = null
+        offer = null
         val franchise = runCatching { container.loadFranchise(movieId, title, year) }.getOrNull()
         val id = franchise?.watchId
         if (id == null) {
@@ -210,27 +218,56 @@ internal fun TvWatchPlate(
             delay(32)
         }
     }
+    fun leavePlayers() {
+        offer = null
+        scope.launch {
+            delay(32)
+            runCatching { playFocus.requestFocus() }
+        }
+    }
     fun play() {
-        if (!armed()) return
+        if (!armed() || opening) return
         val manifest = picked ?: return
         val page = pageUrl ?: return
         val pickedVoice = voice.coerceIn(0, (voices.size - 1).coerceAtLeast(0))
-        note = when (
-            TvStreamBridge.open(
-                context,
-                page,
-                manifest,
-                quality,
-                voices.getOrNull(pickedVoice),
-                voiceOrder.getOrNull(pickedVoice) ?: pickedVoice,
-                title,
-                chooserTitle,
+        val pickedIndex = voiceOrder.getOrNull(pickedVoice) ?: pickedVoice
+        note = null
+        val intent = Intent(context, TvPlayerActivity::class.java)
+            .putExtra(TvPlayerActivity.EXTRA_URL, manifest.url)
+            .putExtra(
+                TvPlayerActivity.EXTRA_KIND,
+                if (manifest.kind == WatchKind.Hls) "hls" else "dash",
             )
-        ) {
-            StreamOpen.Opened -> null
-            StreamOpen.Missing -> noPlayer
-            StreamOpen.Failed -> failedText
+            .putExtra(TvPlayerActivity.EXTRA_CODEC, manifest.codec.name)
+            .putExtra(TvPlayerActivity.EXTRA_TITLE, title)
+            .putExtra(TvPlayerActivity.EXTRA_PAGE, page)
+            .putExtra(TvPlayerActivity.EXTRA_HEIGHT, quality ?: 0)
+            .putExtra(TvPlayerActivity.EXTRA_AUDIO, pickedIndex)
+        if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+            .onFailure { note = failedText }
+    }
+    fun launch(player: StreamPlayer) {
+        if (!armed() || opening) return
+        val ready = offer ?: return
+        opening = true
+        note = null
+        scope.launch {
+            note = when (
+                withContext(Dispatchers.IO) {
+                    TvStreamBridge.launch(context, player, ready.url, ready.mime, ready.title)
+                }
+            ) {
+                is StreamOpen.Choose -> null
+                StreamOpen.Opened -> null
+                StreamOpen.Missing -> noPlayer
+                StreamOpen.Failed -> failedText
+            }
+            opening = false
         }
+    }
+    BackHandler {
+        if (offer != null) leavePlayers() else close()
     }
     Box(
         Modifier
@@ -282,7 +319,16 @@ internal fun TvWatchPlate(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            val ready = offer
             when {
+                ready != null -> {
+                    PlayerChoices(
+                        ready = ready,
+                        onLeft = ::leavePlayers,
+                        onPick = ::launch,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 loading || failed || items.isEmpty() -> {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         if (loading) {
@@ -624,6 +670,122 @@ private fun WatchVoice(
     }
 }
 
+@Composable
+private fun PlayerChoices(
+    ready: StreamOpen.Choose,
+    onLeft: () -> Unit,
+    onPick: (StreamPlayer) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val players = ready.players
+    val requesters = remember(players) { players.map { FocusRequester() } }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    fun focusAt(index: Int) {
+        if (index !in players.indices) return
+        val requester = requesters[index]
+        if (runCatching { requester.requestFocus() }.getOrNull() == true) return
+        scope.launch {
+            list.scrollToItem(index)
+            repeat(8) {
+                if (runCatching { requester.requestFocus() }.getOrNull() == true) return@launch
+                delay(16)
+            }
+        }
+    }
+    LaunchedEffect(players) {
+        val first = requesters.firstOrNull() ?: return@LaunchedEffect
+        repeat(12) {
+            if (runCatching { first.requestFocus() }.getOrNull() == true) return@LaunchedEffect
+            delay(32)
+        }
+    }
+    Column(modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = stringResource(R.string.tv_watch_open),
+            color = CinemaMuted,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(
+            state = list,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            itemsIndexed(players, key = { _, player -> player.packageName }) { index, player ->
+                PlayerPick(
+                    player = player,
+                    requester = requesters[index],
+                    onLeft = onLeft,
+                    onUp = { if (index > 0) focusAt(index - 1) },
+                    onDown = { if (index < players.lastIndex) focusAt(index + 1) },
+                    onClick = { onPick(player) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerPick(
+    player: StreamPlayer,
+    requester: FocusRequester,
+    onLeft: () -> Unit,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val icon = remember(player.packageName, player.activity) {
+        val name = ComponentName(player.packageName, player.activity)
+        runCatching { context.packageManager.getActivityIcon(name) }.getOrNull()
+            ?: runCatching { context.packageManager.getApplicationIcon(player.packageName) }.getOrNull()
+    }
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    val ink = if (focused) Color.White else CinemaMuted
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .focusRequester(requester)
+            .plateArrows(onLeft = onLeft, onUp = onUp, onDown = onDown)
+            .onFocusChanged { focused = it.isFocused }
+            .lockFocus()
+            .border(2.dp, if (focused) Color.White else Color.Transparent, shape)
+            .clip(shape)
+            .background(if (focused) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            AndroidView(
+                modifier = Modifier.size(22.dp),
+                factory = { viewContext ->
+                    ImageView(viewContext).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                },
+                update = { it.setImageDrawable(icon) },
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(
+            text = player.label,
+            color = ink,
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
+            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 private fun heightLabel(height: Int): String = if (height >= 2160) "4K" else "${height}p"
 
 private fun List<WatchManifest>.preferExternal(): WatchManifest =
@@ -631,11 +793,36 @@ private fun List<WatchManifest>.preferExternal(): WatchManifest =
         ?: firstOrNull { it.codec == WatchCodec.H264 }
         ?: first()
 
-internal enum class StreamOpen { Opened, Missing, Failed }
+internal class StreamPlayer(
+    val packageName: String,
+    val activity: String,
+    val label: String,
+)
+
+internal sealed interface StreamOpen {
+    data object Opened : StreamOpen
+    data object Missing : StreamOpen
+    data object Failed : StreamOpen
+    data class Choose(
+        val players: List<StreamPlayer>,
+        val url: String,
+        val mime: String,
+        val title: String,
+    ) : StreamOpen
+}
 
 internal object TvStreamBridge {
-    private var proxy: CastProxy? = null
     private var relay = false
+
+    fun hold(context: android.content.Context, title: String) {
+        relay = true
+        runCatching {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, TvRelayService::class.java).putExtra(TvRelayService.EXTRA_TITLE, title),
+            )
+        }
+    }
 
     fun open(
         context: android.content.Context,
@@ -645,60 +832,94 @@ internal object TvStreamBridge {
         audioName: String?,
         audioIndex: Int,
         title: String,
-        chooserTitle: String,
     ): StreamOpen {
-        val current = proxy ?: CastProxy(context.applicationContext, "127.0.0.1").also {
-            it.start()
-            proxy = it
-        }
-        current.referer = pageUrl.toHttpUrlOrNull()?.let { "${it.scheme}://${it.host}/" }
-        current.title = title
-        current.kind = if (manifest.kind == WatchKind.Hls) "hls" else "dash"
-        current.qualityHeight = height?.takeIf { it > 0 }
-        current.audioName = audioName?.takeIf { it.isNotBlank() }
-        current.audioIndex = audioIndex.coerceAtLeast(0)
-        current.playlistUrl = manifest.url
-        val local = current.localFor(manifest.url).substringBefore('?')
-        val url = "$local?q=${height ?: 0}&a=${current.audioIndex}"
+        val url = requestStream(context, pageUrl, manifest, height, audioName, audioIndex, title)
+            ?: return StreamOpen.Failed
         val mime = if (manifest.kind == WatchKind.Hls) {
             "application/vnd.apple.mpegurl"
         } else {
             "application/dash+xml"
         }
-        val launch = context.streamIntent(url, mime, chooserTitle)
-        if (launch == null) {
-            if (relay) shutdown(context) else {
-                proxy?.stop()
-                proxy = null
-            }
-            return StreamOpen.Missing
-        }
+        val players = context.streamPlayers(url, mime)
+        if (players.isEmpty()) return StreamOpen.Missing
+        if (players.size == 1) return launch(context, players[0], url, mime, title)
+        return StreamOpen.Choose(players, url, mime, title)
+    }
+
+    private fun requestStream(
+        context: android.content.Context,
+        pageUrl: String,
+        manifest: WatchManifest,
+        height: Int?,
+        audioName: String?,
+        audioIndex: Int,
+        title: String,
+    ): String? {
         relay = true
-        runCatching {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, TvRelayService::class.java).putExtra(TvRelayService.EXTRA_TITLE, title),
-            )
+        val box = AtomicReference<String?>(null)
+        val latch = CountDownLatch(1)
+        val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                if (resultCode == 0) box.set(resultData?.getString(TvRelayService.EXTRA_STREAM))
+                latch.countDown()
+            }
         }
-        return try {
-            context.startActivity(launch)
-            StreamOpen.Opened
-        } catch (_: ActivityNotFoundException) {
-            shutdown(context)
-            StreamOpen.Missing
-        } catch (_: RuntimeException) {
-            shutdown(context)
-            StreamOpen.Failed
-        }
+        val intent = Intent(context, TvRelayService::class.java)
+            .putExtra(TvRelayService.EXTRA_TITLE, title)
+            .putExtra(TvRelayService.EXTRA_PAGE, pageUrl)
+            .putExtra(TvRelayService.EXTRA_URL, manifest.url)
+            .putExtra(TvRelayService.EXTRA_KIND, if (manifest.kind == WatchKind.Hls) "hls" else "dash")
+            .putExtra(TvRelayService.EXTRA_HEIGHT, height ?: 0)
+            .putExtra(TvRelayService.EXTRA_AUDIO, audioIndex)
+            .putExtra(TvRelayService.EXTRA_AUDIO_NAME, audioName)
+            .putExtra(TvRelayService.EXTRA_REPLY, receiver)
+        val started = runCatching { ContextCompat.startForegroundService(context, intent) }.isSuccess
+        if (!started || !latch.await(40, TimeUnit.SECONDS)) return null
+        return box.get()?.takeIf { it.startsWith("http://127.0.0.1:") }
+    }
+
+    fun launch(
+        context: android.content.Context,
+        player: StreamPlayer,
+        url: String,
+        mime: String,
+        title: String,
+    ): StreamOpen {
+        hold(context, title)
+        return context.launch(context.playerIntent(player, url, mime, title))
     }
 
     fun shutdown(context: android.content.Context) {
-        proxy?.stop()
-        proxy = null
         if (!relay) return
         relay = false
-        runCatching { context.stopService(Intent(context, TvRelayService::class.java)) }
+        runCatching {
+            context.startService(
+                Intent(context, TvRelayService::class.java).setAction(TvRelayService.ACTION_STOP),
+            )
+        }
     }
+}
+
+private fun android.content.Context.launch(intent: Intent): StreamOpen {
+    val run = {
+        try {
+            startActivity(intent)
+            StreamOpen.Opened
+        } catch (_: ActivityNotFoundException) {
+            StreamOpen.Missing
+        } catch (_: RuntimeException) {
+            StreamOpen.Failed
+        }
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) return run()
+    val box = AtomicReference<StreamOpen>(StreamOpen.Failed)
+    val latch = CountDownLatch(1)
+    Handler(Looper.getMainLooper()).post {
+        box.set(run())
+        latch.countDown()
+    }
+    latch.await(2, TimeUnit.SECONDS)
+    return box.get()
 }
 
 private fun ResolveInfo.realPlayer(): Boolean {
@@ -708,7 +929,20 @@ private fun ResolveInfo.realPlayer(): Boolean {
     return !name.endsWith("Stub") && "Stub$" !in name
 }
 
-private fun android.content.Context.streamIntent(url: String, mime: String, chooserTitle: String): Intent? {
+private fun android.content.Context.playerIntent(
+    player: StreamPlayer,
+    url: String,
+    mime: String,
+    title: String,
+): Intent = Intent(Intent.ACTION_VIEW).apply {
+    component = ComponentName(player.packageName, player.activity)
+    setDataAndType(Uri.parse(url), mime)
+    addCategory(Intent.CATEGORY_DEFAULT)
+    putExtra("title", title)
+    putExtra(Intent.EXTRA_TITLE, title)
+}
+
+private fun android.content.Context.streamPlayers(url: String, mime: String): List<StreamPlayer> {
     val uri = Uri.parse(url)
     val pm = packageManager
     val flags = PackageManager.MATCH_DEFAULT_ONLY
@@ -720,7 +954,10 @@ private fun android.content.Context.streamIntent(url: String, mime: String, choo
     }
     val specificTypes = buildList {
         add(mime)
-        if (mime == "application/vnd.apple.mpegurl") add("application/x-mpegURL")
+        if (mime == "application/vnd.apple.mpegurl" || mime == "application/x-mpegURL") {
+            add("application/vnd.apple.mpegurl")
+            add("application/x-mpegURL")
+        }
     }
     val specific = specificTypes.flatMap { resolve(typed(it)) }
     val video = resolve(typed("video/*"))
@@ -739,24 +976,13 @@ private fun android.content.Context.streamIntent(url: String, mime: String, choo
         if (packageName in browsers && packageName !in videoPackages) return@forEach
         ranked.putIfAbsent(ComponentName(packageName, info.activityInfo.name), info)
     }
-    if (ranked.isEmpty()) return null
-    val launchType = if (specific.isNotEmpty()) mime else "video/*"
-    val primary = typed(launchType).apply { putExtra(Intent.EXTRA_TITLE, chooserTitle) }
-    if (ranked.size == 1) {
-        primary.component = ranked.keys.first()
-        return primary
+    val byPackage = LinkedHashMap<String, StreamPlayer>()
+    ranked.forEach { (name, info) ->
+        val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: name.packageName
+        byPackage.putIfAbsent(
+            name.packageName,
+            StreamPlayer(name.packageName, name.className, label),
+        )
     }
-    val primaryNames = resolve(primary).map { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }.toSet()
-    val extras = ranked.keys
-        .filter { it !in primaryNames }
-        .map { name ->
-            typed(launchType).apply {
-                component = name
-                putExtra(Intent.EXTRA_TITLE, chooserTitle)
-            }
-        }
-        .toTypedArray()
-    return Intent.createChooser(primary, chooserTitle).apply {
-        if (extras.isNotEmpty()) putExtra(Intent.EXTRA_INITIAL_INTENTS, extras)
-    }
+    return byPackage.values.toList()
 }

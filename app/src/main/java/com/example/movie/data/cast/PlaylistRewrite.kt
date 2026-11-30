@@ -68,6 +68,19 @@ internal fun resolveUrl(base: String, ref: String): String {
     return base.toHttpUrlOrNull()?.resolve(trimmed)?.toString() ?: trimmed
 }
 
+private val streamUrl = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+
+internal fun localPlaylist(text: String): Boolean {
+    val body = text.removePrefix("\uFEFF").trimStart()
+    val playlist = body.startsWith("#EXTM3U") || body.startsWith("<MPD") || body.startsWith("<?xml")
+    if (!playlist) return false
+    val urls = streamUrl.findAll(body).map { it.value }.toList()
+    if (urls.isEmpty()) return false
+    return urls.all { url ->
+        url.startsWith("http://127.0.0.1:", true) || url.startsWith("http://127.0.0.1/", true)
+    }
+}
+
 internal fun safeRelative(rel: String): Boolean {
     if (rel.isBlank() || rel.startsWith("/") || rel.startsWith("\\") || "://" in rel) return false
     return rel.split('/', '\\').none { it == ".." }
@@ -91,7 +104,13 @@ private val mediaAudio = Regex("""TYPE=AUDIO""", RegexOption.IGNORE_CASE)
 private val mediaName = Regex("""NAME="([^"]*)"""")
 private val dashHeightAttr = Regex("""\bheight\s*=\s*["'](\d+)["']""", RegexOption.IGNORE_CASE)
 
-internal fun narrowHls(text: String, height: Int?, audioName: String?, audioIndex: Int): String {
+internal fun narrowHls(
+    text: String,
+    height: Int?,
+    audioName: String?,
+    audioIndex: Int,
+    exclusiveAudio: Boolean = false,
+): String {
     val lines = text.split('\n')
     val head = ArrayList<String>()
     val blocks = ArrayList<Pair<Int, List<String>>>()
@@ -123,7 +142,9 @@ internal fun narrowHls(text: String, height: Int?, audioName: String?, audioInde
             index = next
             continue
         }
-        if (height != null && trimmed.startsWith("#EXT-X-I-FRAME-STREAM-INF", ignoreCase = true)) {
+        if (trimmed.startsWith("#EXT-X-I-FRAME-STREAM-INF", ignoreCase = true) ||
+            trimmed.startsWith("#EXT-X-IMAGE-STREAM-INF", ignoreCase = true)
+        ) {
             index++
             continue
         }
@@ -136,14 +157,14 @@ internal fun narrowHls(text: String, height: Int?, audioName: String?, audioInde
     }
     val picked = pickAudio(audios, audioName, audioIndex)
     val rewritten = if (picked == null) {
-        head
+        if (exclusiveAudio) head.filterNot { it.isSideMedia() } else head
+    } else if (exclusiveAudio) {
+        head.filterNot { line ->
+            line.isSideMedia() || (line.isAudioMedia() && line != picked)
+        }.map { line -> if (line == picked) flagAudio(line, true) else line }
     } else {
         head.map { line ->
-            if (line.trim().startsWith("#EXT-X-MEDIA:", ignoreCase = true) && mediaAudio.containsMatchIn(line)) {
-                flagAudio(line, line == picked)
-            } else {
-                line
-            }
+            if (line.isAudioMedia()) flagAudio(line, line == picked) else line
         }
     }
     return buildString {
@@ -227,6 +248,16 @@ private fun String.isDashAudio(): Boolean {
 }
 
 private val dashLabel = Regex("""<Label[^>]*>(.*?)</Label>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+private fun String.isAudioMedia(): Boolean =
+    trim().startsWith("#EXT-X-MEDIA:", ignoreCase = true) && mediaAudio.containsMatchIn(this)
+
+private fun String.isSideMedia(): Boolean {
+    val trimmed = trim()
+    if (!trimmed.startsWith("#EXT-X-MEDIA:", ignoreCase = true)) return false
+    return trimmed.contains("TYPE=SUBTITLES", ignoreCase = true) ||
+        trimmed.contains("TYPE=CLOSED-CAPTIONS", ignoreCase = true)
+}
 
 private fun pickAudio(lines: List<String>, name: String?, index: Int): String? {
     if (lines.isEmpty()) return null

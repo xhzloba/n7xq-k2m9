@@ -77,10 +77,25 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".tvui.TvPlayerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.Movie" />
+
         <service
             android:name=".tvui.TvRelayService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="dataSync"
+            android:process=":relay"
+            android:stopWithTask="false" />
+
+        <provider
+            android:name=".tvui.TvStreamProvider"
+            android:authorities="com.example.movie.tv.stream"
+            android:exported="true"
+            android:grantUriPermissions="true" />
 
         <receiver
             android:name=".presentation.alerts.ReleaseWatchReceiver"

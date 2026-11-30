@@ -1,6 +1,7 @@
 package com.example.movie
 
 import android.app.Application
+import android.os.Build
 import coil.Coil
 import coil.ImageLoader
 import com.example.movie.data.download.MediaCache
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import java.io.File
 import kotlin.math.max
 
 class MovieApplication : Application() {
@@ -25,6 +27,7 @@ class MovieApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (relayProcess()) return
         MediaCache.install(this)
         container = AppContainer(this)
         resumePendingDownloads(this)
@@ -50,5 +53,18 @@ class MovieApplication : Application() {
                 .crossfade(350)
                 .build(),
         )
+    }
+
+    private fun relayProcess(): Boolean {
+        val name = if (Build.VERSION.SDK_INT >= 28) {
+            getProcessName()
+        } else {
+            runCatching {
+                File("/proc/self/cmdline").readBytes().toString(Charsets.ISO_8859_1)
+                    .substringBefore('\u0000')
+                    .trim()
+            }.getOrDefault("")
+        }
+        return name.endsWith(":relay")
     }
 }

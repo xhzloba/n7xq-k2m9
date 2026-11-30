@@ -9,6 +9,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -35,7 +36,8 @@ internal class CastProxy(
     private val byToken = ConcurrentHashMap<String, String>()
     private val dashBases = ConcurrentHashMap<String, String>()
     private val assets = ConcurrentHashMap<String, ByteArray>()
-    private val workers = Executors.newFixedThreadPool(6) { runnable ->
+    private val ready = ConcurrentHashMap<String, ByteArray>()
+    private val workers = Executors.newFixedThreadPool(16) { runnable ->
         Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_FOREGROUND)
             runnable.run()
@@ -55,6 +57,7 @@ internal class CastProxy(
     @Volatile var qualityHeight: Int? = null
     @Volatile var audioIndex: Int = 0
     @Volatile var audioName: String? = null
+    @Volatile var exclusiveAudio: Boolean = false
 
     val origin: String
         get() {
@@ -81,6 +84,12 @@ internal class CastProxy(
         runCatching { acceptThread?.join(500) }
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()
+    }
+
+    fun preload(remote: String) {
+        val token = proxyNameToken(localFor(remote).substringAfterLast('/'))
+        if (token.isBlank() || ready.containsKey(playlistCacheKey(token))) return
+        runCatching { storePlaylist(remote, token) }
     }
 
     fun localFor(remote: String): String {
@@ -134,7 +143,7 @@ internal class CastProxy(
         val request = head[0].split(' ')
         if (request.size < 2) return
         val method = request[0].uppercase()
-        val target = request[1]
+        val target = requestTarget(request[1])
         val headers = head.drop(1).associate { line ->
             val name = line.substringBefore(':').trim().lowercase()
             val value = line.substringAfter(':', "").trim()
@@ -169,33 +178,82 @@ internal class CastProxy(
         }
     }
 
+    private fun playlistCacheKey(token: String): String =
+        "$token|${qualityHeight ?: 0}|$audioIndex|${audioName.orEmpty()}|$exclusiveAudio"
+
+    private fun storePlaylist(remote: String, token: String): ByteArray? {
+        open(remote, null).use { response ->
+            val type = response.header("Content-Type").orEmpty()
+            val settled = response.request.url.toString()
+            val playlist = playlistKind(remote, type) ?: playlistKind(settled, type)
+            if (playlist == null || !response.isSuccessful) return null
+            val text = response.body?.string().orEmpty().removePrefix("\uFEFF").trimStart()
+            val bytes = if (playlist == "dash") {
+                val (xml, base) = rewriteDash(
+                    narrowDashAudio(narrowDash(text, qualityHeight), audioIndex, audioName),
+                    settled,
+                    "$origin/b/$token/",
+                    ::localFor,
+                )
+                dashBases[token] = base
+                xml.toByteArray()
+            } else {
+                rewriteHls(
+                    narrowHls(text, qualityHeight, audioName, audioIndex, exclusiveAudio),
+                    settled,
+                    ::localFor,
+                ).let { if (it.endsWith("\n")) it else "$it\n" }.toByteArray()
+            }
+            ready[playlistCacheKey(token)] = bytes
+            return bytes
+        }
+    }
+
     private fun proxyToken(output: OutputStream, method: String, name: String, range: String?) {
-        val token = name.substringBefore('.')
-        val remote = byToken[token]
+        val remote = byToken[proxyNameToken(name)]
         if (remote == null) {
             writeBytes(output, 404, "text/plain", "missing".toByteArray())
             return
         }
+        val token = proxyNameToken(name)
         val playlistRequest = playlistKind(remote, "") != null
+        if (playlistRequest) {
+            val bytes = ready[playlistCacheKey(token)]
+                ?: runCatching { storePlaylist(remote, token) }.getOrNull()
+            if (bytes != null) {
+                val mime = if (playlistKind(remote, "") == "dash") {
+                    "application/dash+xml"
+                } else {
+                    "application/vnd.apple.mpegurl"
+                }
+                writeBytes(output, 200, mime, bytes, method == "HEAD", range)
+                return
+            }
+        }
         open(remote, if (playlistRequest) null else range).use { response ->
             val type = response.header("Content-Type").orEmpty()
-            val playlist = playlistKind(remote, type)
+            val settled = response.request.url.toString()
+            val playlist = playlistKind(remote, type) ?: playlistKind(settled, type)
             if (playlist != null && response.isSuccessful) {
-                val text = response.body?.string().orEmpty()
+                val text = response.body?.string().orEmpty().removePrefix("\uFEFF").trimStart()
                 val bytes = if (playlist == "dash") {
                     val (xml, base) = rewriteDash(
                         narrowDashAudio(narrowDash(text, qualityHeight), audioIndex, audioName),
-                        remote,
+                        settled,
                         "$origin/b/$token/",
                         ::localFor,
                     )
                     dashBases[token] = base
                     xml.toByteArray()
                 } else {
-                    rewriteHls(narrowHls(text, qualityHeight, audioName, audioIndex), remote, ::localFor).toByteArray()
+                    rewriteHls(
+                        narrowHls(text, qualityHeight, audioName, audioIndex, exclusiveAudio),
+                        settled,
+                        ::localFor,
+                    ).let { if (it.endsWith("\n")) it else "$it\n" }.toByteArray()
                 }
                 val mime = if (playlist == "dash") "application/dash+xml" else "application/vnd.apple.mpegurl"
-                writeBytes(output, 200, mime, bytes, method == "HEAD")
+                writeBytes(output, 200, mime, bytes, method == "HEAD", range)
             } else {
                 pipe(output, method, response)
             }
@@ -294,8 +352,27 @@ private fun bind(): ServerSocket =
 private fun listen(port: Int): ServerSocket =
     ServerSocket().apply {
         reuseAddress = true
-        bind(InetSocketAddress(port), 64)
+        bind(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(0, 0, 0, 0)), port), 128)
     }
+
+internal fun proxyNameToken(name: String): String =
+    name.substringBefore('/').substringBefore('.')
+
+internal fun externalStreamUrl(local: String, height: Int?, audioIndex: Int): String {
+    val bare = local.substringBefore('?')
+    val slash = bare.lastIndexOf('/')
+    val dot = bare.lastIndexOf('.')
+    val stem = if (dot > slash) bare.substring(0, dot) else bare
+    val ext = if (dot > slash) bare.substring(dot + 1) else "bin"
+    return "$stem/q${height ?: 0}-a$audioIndex.$ext"
+}
+
+private fun requestTarget(raw: String): String {
+    if (!raw.startsWith("http://", true) && !raw.startsWith("https://", true)) return raw
+    val url = raw.toHttpUrlOrNull() ?: return raw
+    val query = url.query
+    return if (query.isNullOrEmpty()) url.encodedPath else "${url.encodedPath}?$query"
+}
 
 private fun playlistKind(remote: String, contentType: String): String? {
     val path = remote.substringBefore('?').lowercase()
@@ -336,10 +413,52 @@ private fun reason(code: Int): String = when (code) {
     else -> "OK"
 }
 
-private fun writeBytes(output: OutputStream, code: Int, type: String, bytes: ByteArray, head: Boolean = false) {
-    writeHead(output, code, reason(code), type, bytes.size.toLong(), null)
-    if (!head) output.write(bytes)
+private fun writeBytes(
+    output: OutputStream,
+    code: Int,
+    type: String,
+    bytes: ByteArray,
+    head: Boolean = false,
+    range: String? = null,
+) {
+    val partial = if (head || range.isNullOrBlank()) null else byteRange(bytes, range)
+    if (partial == null) {
+        writeHead(output, code, reason(code), type, bytes.size.toLong(), null)
+        if (!head) output.write(bytes)
+    } else {
+        writeHead(output, 206, "Partial Content", type, partial.bytes.size.toLong(), partial.header)
+        output.write(partial.bytes)
+    }
     output.flush()
+}
+
+internal class ByteRange(val bytes: ByteArray, val header: String)
+
+internal fun byteRange(bytes: ByteArray, header: String): ByteRange? {
+    if (!header.contains("bytes=", ignoreCase = true)) return null
+    val spec = header.substringAfter("bytes=", "").substringBefore(',').trim()
+    if (spec.isEmpty() || ',' in header.substringAfter("bytes=", "")) return null
+    val size = bytes.size
+    if (size == 0) return null
+    val startText = spec.substringBefore('-', "")
+    val endText = spec.substringAfter('-', "")
+    val start = if (startText.isEmpty()) {
+        val tail = endText.toIntOrNull() ?: return null
+        if (tail <= 0) return null
+        (size - tail).coerceAtLeast(0)
+    } else {
+        startText.toIntOrNull() ?: return null
+    }
+    if (start < 0 || start >= size) return null
+    val end = if (startText.isEmpty()) {
+        size - 1
+    } else if (endText.isBlank()) {
+        size - 1
+    } else {
+        endText.toIntOrNull()?.coerceAtMost(size - 1) ?: return null
+    }
+    if (end < start) return null
+    return ByteRange(bytes.copyOfRange(start, end + 1), "bytes $start-$end/$size")
 }
 
 private fun writeHead(output: OutputStream, code: Int, reason: String, type: String, length: Long, range: String?) {

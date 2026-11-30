@@ -62,6 +62,35 @@ class PlaylistRewriteTest {
     }
 
     @Test
+    fun keepsOneAudioAndDropsSideTracks() {
+        val text = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="LostFilm",DEFAULT=YES,URI="lost.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="HDRezka",DEFAULT=NO,URI="rezka.m3u8"
+            #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Рус",URI="ru.vtt"
+            #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=1,URI="iframe.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,AUDIO="a"
+            720/index.m3u8
+        """.trimIndent()
+        val out = narrowHls(text, null, "HDRezka", 0, exclusiveAudio = true)
+        assertTrue(out.contains("NAME=\"HDRezka\",DEFAULT=YES"))
+        assertTrue(out.contains("720/index.m3u8"))
+        assertFalse(out.contains("LostFilm"))
+        assertFalse(out.contains("SUBTITLES"))
+        assertFalse(out.contains("I-FRAME"))
+        assertEquals(
+            "http://10.0.2.15:9/p/abc/q720-a1.m3u8",
+            externalStreamUrl("http://10.0.2.15:9/p/abc.m3u8?q=1", 720, 1),
+        )
+        assertEquals(
+            "http://127.0.0.1:8765/p/abc/q0-a0.mpd",
+            externalStreamUrl("http://127.0.0.1:8765/p/abc.mpd", null, 0),
+        )
+        assertEquals("abc", proxyNameToken("abc/q720-a1.m3u8"))
+        assertEquals("abc", proxyNameToken("abc.m3u8"))
+    }
+
+    @Test
     fun keepsVariantsWhenHeightIsMissing() {
         val text = """
             #EXTM3U
@@ -136,6 +165,29 @@ class PlaylistRewriteTest {
         val device = parseDevice(xml, "http://192.168.1.20:1400/device.xml")
         assertEquals("Living Room", device?.name)
         assertEquals("http://192.168.1.20:1400/av", device?.controlUrl)
+    }
+
+    @Test
+    fun keepsSegmentQueryWhenRewritingMediaPlaylist() {
+        val base = "https://cdn.example/a/BNDSNAJC.mp4/index-v1.m3u8?hx=MASTER_token-1"
+        val text = """
+            #EXTM3U
+            #EXTINF:10.427,
+            seg-1-v1.ts?hx=7P9k6TTQDog-OvXxEUQG40EN9R2f-RXZ
+        """.trimIndent()
+        assertEquals(
+            "https://cdn.example/a/BNDSNAJC.mp4/seg-1-v1.ts?hx=7P9k6TTQDog-OvXxEUQG40EN9R2f-RXZ",
+            resolveUrl(base, "seg-1-v1.ts?hx=7P9k6TTQDog-OvXxEUQG40EN9R2f-RXZ"),
+        )
+        val out = rewriteHls(text, base) { "http://127.0.0.1:9/p/$it" }
+        assertTrue(out.contains("http://127.0.0.1:9/p/https://cdn.example/a/BNDSNAJC.mp4/seg-1-v1.ts?hx=7P9k6TTQDog-OvXxEUQG40EN9R2f-RXZ"))
+        assertTrue(localPlaylist("#EXTM3U\nhttp://127.0.0.1:9/p/abc.m3u8\n"))
+        assertFalse(localPlaylist("#EXTM3U\nhttps://cdn.example/a/index.m3u8\n"))
+        assertFalse(localPlaylist("upstream"))
+        val partial = byteRange("0123456789".toByteArray(), "bytes=2-5")
+        assertEquals("2345", partial?.bytes?.decodeToString())
+        assertEquals("bytes 2-5/10", partial?.header)
+        assertEquals("89", byteRange("0123456789".toByteArray(), "bytes=-2")?.bytes?.decodeToString())
     }
 
     @Test
