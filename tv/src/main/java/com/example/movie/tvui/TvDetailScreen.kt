@@ -77,23 +77,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.content.Intent
 import android.widget.Toast
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.movie.R
-import com.example.movie.data.player.fetchTrailerSources
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.CastMember
 import com.example.movie.domain.model.FranchiseTrailer
 import com.example.movie.domain.model.Movie
 import com.example.movie.domain.model.MovieDetail
+import com.example.movie.domain.model.WatchCheck
 import com.example.movie.domain.model.toSaved
 import com.example.movie.presentation.common.BookmarkFilled
 import com.example.movie.presentation.common.BookmarkOutline
 import com.example.movie.presentation.shell.ShellIcons
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import com.example.movie.presentation.common.ImdbScore
 import com.example.movie.presentation.common.KpScore
 import com.example.movie.ui.theme.CinemaMuted
@@ -129,6 +126,9 @@ internal fun TvDetailColumn(
     live: Boolean = true,
     onLoaded: (MovieDetail) -> Unit,
     onMiss: () -> Unit = {},
+    trailerOn: Boolean = false,
+    onPlayTrailer: (FranchiseTrailer) -> Unit = {},
+    onStopTrailer: () -> Unit = {},
     header: @Composable (Modifier, MovieDetail?, TvWatchAction, List<TvRoundAction>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -175,6 +175,15 @@ internal fun TvDetailColumn(
         detailCache[movie.id] = loaded
         detail = loaded
         onLoaded(loaded)
+        val check = container.watchCheck(
+            movie.id,
+            loaded.title.ifBlank { movie.title },
+            loaded.year ?: movie.year,
+        )
+        val franchise = (check as? WatchCheck.Ready)?.franchise ?: return@LaunchedEffect
+        val full = loaded.copy(franchise = franchise)
+        detailCache[movie.id] = full
+        detail = full
     }
     val loaded = detail
     val cast = loaded?.cast.orEmpty()
@@ -220,26 +229,7 @@ internal fun TvDetailColumn(
     }
     fun playClip(item: FranchiseTrailer) {
         picking = false
-        scope.launch {
-            val stream = withContext(Dispatchers.IO) {
-                runCatching { fetchTrailerSources(item.url) }.getOrNull()?.video
-            }
-            val path = stream?.substringBefore('?').orEmpty()
-            val hls = path.endsWith(".m3u8")
-            val dash = path.endsWith(".mpd")
-            if (stream.isNullOrBlank() || (!hls && !dash)) {
-                Toast.makeText(context, context.getString(R.string.tv_watch_error), Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            TvPlaySession.publish(emptyList(), 0, emptyList())
-            val intent = Intent(context, TvPlayerActivity::class.java)
-                .putExtra(TvPlayerActivity.EXTRA_URL, stream)
-                .putExtra(TvPlayerActivity.EXTRA_KIND, if (hls) "hls" else "dash")
-                .putExtra(TvPlayerActivity.EXTRA_TITLE, item.name.ifBlank { movie.title })
-                .putExtra(TvPlayerActivity.EXTRA_PAGE, item.url)
-            if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(intent) }
-        }
+        onPlayTrailer(item)
     }
     fun dockModifier(index: Int): Modifier {
         val enabled = dockOn(index)
@@ -300,6 +290,7 @@ internal fun TvDetailColumn(
                 picking = false
             }
             reading -> view.post { reading = false }
+            trailerOn -> view.post { onStopTrailer() }
             else -> view.post { onClose() }
         }
     }
@@ -429,6 +420,7 @@ internal fun TvDetailColumn(
                             picking = false
                         }
                         reading -> view.post { reading = false }
+                        trailerOn -> view.post { onStopTrailer() }
                         else -> view.post { onClose() }
                     }
                     return@onPreviewKeyEvent true
@@ -532,6 +524,7 @@ internal fun TvDetailColumn(
                 open = online,
                 wide = section != 0 || action == 0,
                 onOpen = {
+                    onStopTrailer()
                     torrents = false
                     picking = false
                     online = true
@@ -563,7 +556,7 @@ internal fun TvDetailColumn(
                 ),
                 TvRoundAction(
                     label = stringResource(R.string.franchise_trailers),
-                    on = false,
+                    on = trailerOn,
                     enabled = clips.isNotEmpty(),
                     focus = dockModifier(2),
                     mark = TvRoundMark.Trailer,
@@ -601,6 +594,7 @@ internal fun TvDetailColumn(
                     focus = dockModifier(4),
                     mark = TvRoundMark.Magnet,
                     onClick = {
+                        onStopTrailer()
                         online = false
                         picking = false
                         torrents = true
