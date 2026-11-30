@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -19,6 +20,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -28,7 +30,11 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.movie.data.player.FrameCrop
+import com.example.movie.data.player.WatchKind
+import kotlin.math.max
 /**
  * ТВ-плеер как TvNativePlayerActivity у Lift: Media3 внутри приложения.
  * На фильмах расширения выключены (tv_vp9_libvpx_only = false), VP9 берёт чип.
@@ -41,6 +47,13 @@ class TvPlayerActivity : ComponentActivity() {
     private var spinner: ProgressBar? = null
     private var error: TextView? = null
     private var audioApplied = false
+    private var chrome: TvPlayerChrome? = null
+    private var episodeAt = 0
+    private var preferredKind = "hls"
+    private var preferredCodec = "H264"
+    private var heightCap = 0
+    private var audioIndex = 0
+    private var scaleMode = TvScale.Fit
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,10 +67,17 @@ class TvPlayerActivity : ComponentActivity() {
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val height = intent.getIntExtra(EXTRA_HEIGHT, 0)
         val audio = intent.getIntExtra(EXTRA_AUDIO, 0)
+        val audioName = intent.getStringExtra(EXTRA_AUDIO_NAME).orEmpty()
+        val codec = intent.getStringExtra(EXTRA_CODEC).orEmpty()
+        preferredKind = kind.ifBlank { "hls" }
+        preferredCodec = codec.ifBlank { "H264" }
+        heightCap = height
+        audioIndex = audio
+        episodeAt = TvPlaySession.index
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val video = PlayerView(this)
         video.useController = false
-        video.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+        video.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         video.keepScreenOn = true
         video.isFocusable = false
         video.layoutParams = FrameLayout.LayoutParams(
@@ -84,16 +104,9 @@ class TvPlayerActivity : ComponentActivity() {
                 Gravity.CENTER,
             )
         }
-        val name = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            text = title
-            setPadding(36, 28, 36, 0)
-        }
         root.addView(video)
         root.addView(busy)
         root.addView(fail)
-        root.addView(name)
         setContentView(root)
         surface = video
         spinner = busy
@@ -104,11 +117,16 @@ class TvPlayerActivity : ComponentActivity() {
         built.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 busy.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-                if (state == Player.STATE_READY) applyAudio(built, audio)
+                if (state == Player.STATE_READY) applyAudio(built, audioIndex)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                applyAudio(built, audio)
+                applyAudio(built, audioIndex)
+                chrome?.onTracks()
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (scaleMode == TvScale.Crop) applyScale(TvScale.Crop)
             }
 
             override fun onPlayerError(playbackError: PlaybackException) {
@@ -123,9 +141,33 @@ class TvPlayerActivity : ComponentActivity() {
         )
         built.playWhenReady = true
         built.prepare()
+        chrome = TvPlayerChrome(
+            root = root,
+            player = { player },
+            title = title,
+            quality = qualityLabel(height, codec),
+            audio = audioName,
+            host = object : TvPlayerHost {
+                override fun applyScale(mode: TvScale) = this@TvPlayerActivity.applyScale(mode)
+                override fun playRelative(delta: Int) = this@TvPlayerActivity.playRelative(delta)
+                override fun playIndex(index: Int) = this@TvPlayerActivity.playIndex(index)
+                override fun episodes() = TvPlaySession.episodes
+                override fun episodeIndex() = episodeAt
+            },
+            onExit = { finish() },
+        ).also {
+            it.attach()
+            root.bringChildToFront(busy)
+            root.bringChildToFront(fail)
+        }
+        onBackPressedDispatcher.addCallback(this) {
+            if (chrome?.onBack() != true) finish()
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val back = event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE
+        if (!back && chrome?.onKey(event) == true) return true
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         val exo = player
         when (event.keyCode) {
@@ -150,20 +192,102 @@ class TvPlayerActivity : ComponentActivity() {
                 exo?.seekBy(10_000)
                 return true
             }
-            KeyEvent.KEYCODE_BACK -> {
-                finish()
-                return true
-            }
         }
         return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {
+        chrome?.release()
+        chrome = null
         surface?.player = null
         player?.release()
         player = null
         surface = null
         super.onDestroy()
+    }
+
+    private fun playRelative(delta: Int) {
+        val next = episodeAt + delta
+        if (next !in TvPlaySession.episodes.indices) return
+        playIndex(next)
+    }
+
+    private fun playIndex(index: Int) {
+        if (index !in TvPlaySession.episodes.indices || index == episodeAt) return
+        val episode = TvPlaySession.episodes[index]
+        val manifest = episode.manifests.matching(preferredKind, preferredCodec) ?: return
+        val exo = player ?: return
+        episodeAt = index
+        TvPlaySession.index = index
+        audioApplied = false
+        error?.visibility = View.GONE
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+        val mime = if (manifest.kind == WatchKind.Hls) {
+            MimeTypes.APPLICATION_M3U8
+        } else {
+            MimeTypes.APPLICATION_MPD
+        }
+        exo.setMediaItem(MediaItem.Builder().setUri(Uri.parse(manifest.url)).setMimeType(mime).build())
+        exo.playWhenReady = true
+        exo.prepare()
+        chrome?.onMediaChanged(qualityLabel(heightCap, manifest.codec.name), episode.audioLabel(audioIndex))
+        applyScale(scaleMode)
+    }
+
+    private fun applyScale(mode: TvScale) {
+        scaleMode = mode
+        val view = surface ?: return
+        view.videoSurfaceView?.let { video ->
+            video.pivotX = video.width / 2f
+            video.pivotY = video.height / 2f
+            video.scaleX = 1f
+            video.scaleY = 1f
+            video.translationX = 0f
+            video.translationY = 0f
+        }
+        when (mode) {
+            TvScale.Fit -> view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            TvScale.Fill -> view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            TvScale.Stretch -> view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+            TvScale.Crop -> {
+                val crop = currentCrop()
+                if (crop == null || !crop.hasBars()) {
+                    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                } else {
+                    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    view.post { zoomCrop(crop) }
+                }
+            }
+        }
+    }
+
+    private fun currentCrop(): FrameCrop? {
+        val episode = TvPlaySession.episodes.getOrNull(episodeAt) ?: return null
+        val height = player?.videoSize?.height ?: return null
+        return episode.cropFor(preferredKind, preferredCodec, height)
+    }
+
+    private fun zoomCrop(crop: FrameCrop) {
+        if (scaleMode != TvScale.Crop) return
+        val video = surface?.videoSurfaceView ?: return
+        if (video.width == 0 || video.height == 0 || crop.width <= 0 || crop.height <= 0) return
+        if (crop.activeWidth <= 0 || crop.activeHeight <= 0) return
+        val scale = max(
+            crop.width.toFloat() / crop.activeWidth,
+            crop.height.toFloat() / crop.activeHeight,
+        )
+        video.pivotX = video.width / 2f
+        video.pivotY = video.height / 2f
+        video.scaleX = scale
+        video.scaleY = scale
+        val centerX = crop.activeX + crop.activeWidth / 2f
+        val centerY = crop.activeY + crop.activeHeight / 2f
+        video.translationX = (crop.width / 2f - centerX) / crop.width * video.width * scale
+        video.translationY = (crop.height / 2f - centerY) / crop.height * video.height * scale
     }
 
     private fun buildPlayer(height: Int): ExoPlayer {
@@ -243,6 +367,14 @@ class TvPlayerActivity : ComponentActivity() {
         const val EXTRA_PAGE = "page"
         const val EXTRA_HEIGHT = "height"
         const val EXTRA_AUDIO = "audio"
+        const val EXTRA_AUDIO_NAME = "audio_name"
+
+        fun qualityLabel(height: Int, codec: String): String = when {
+            height >= 2000 -> "4K"
+            height > 0 -> "${height}p"
+            codec.isNotBlank() -> codec.uppercase()
+            else -> "—"
+        }
     }
 }
 

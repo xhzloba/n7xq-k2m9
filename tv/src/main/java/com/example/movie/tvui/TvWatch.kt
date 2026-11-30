@@ -67,6 +67,7 @@ import androidx.core.content.ContextCompat
 import android.widget.ImageView
 import com.example.movie.R
 import com.example.movie.data.player.WatchCodec
+import com.example.movie.data.player.WatchEpisode
 import com.example.movie.data.player.WatchKind
 import com.example.movie.data.player.WatchManifest
 import com.example.movie.data.player.fetchLiftWatch
@@ -104,6 +105,7 @@ internal fun TvWatchPlate(
     var failed by remember(movieId) { mutableStateOf(false) }
     var pageUrl by remember(movieId) { mutableStateOf<String?>(null) }
     var items by remember(movieId) { mutableStateOf<List<WatchManifest>>(emptyList()) }
+    var queue by remember(movieId) { mutableStateOf<List<WatchEpisode>>(emptyList()) }
     var pickedUrl by remember(movieId) { mutableStateOf<String?>(null) }
     var voices by remember(movieId) { mutableStateOf<List<String>>(emptyList()) }
     var voiceOrder by remember(movieId) { mutableStateOf<List<Int>>(emptyList()) }
@@ -148,6 +150,7 @@ internal fun TvWatchPlate(
         }
         pageUrl = page
         items = manifests
+        queue = playback?.episodes.orEmpty()
         voices = playback?.stream?.audioNames.orEmpty()
         voiceOrder = playback?.stream?.audioOrder.orEmpty()
         voice = 0
@@ -232,6 +235,9 @@ internal fun TvWatchPlate(
         val pickedVoice = voice.coerceIn(0, (voices.size - 1).coerceAtLeast(0))
         val pickedIndex = voiceOrder.getOrNull(pickedVoice) ?: pickedVoice
         note = null
+        val queued = queue.map { it.queued() }
+        val at = queued.indexOfFirst { ep -> ep.manifests.any { it.url == manifest.url } }.coerceAtLeast(0)
+        TvPlaySession.publish(queued, at)
         val intent = Intent(context, TvPlayerActivity::class.java)
             .putExtra(TvPlayerActivity.EXTRA_URL, manifest.url)
             .putExtra(
@@ -243,6 +249,7 @@ internal fun TvWatchPlate(
             .putExtra(TvPlayerActivity.EXTRA_PAGE, page)
             .putExtra(TvPlayerActivity.EXTRA_HEIGHT, quality ?: 0)
             .putExtra(TvPlayerActivity.EXTRA_AUDIO, pickedIndex)
+            .putExtra(TvPlayerActivity.EXTRA_AUDIO_NAME, voices.getOrNull(pickedVoice).orEmpty())
         if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
             .onFailure { note = failedText }
