@@ -98,8 +98,9 @@ private const val WashBufferWidth = 640
 
 private val tmdbSize = Regex("/t/p/(?:original|w\\d+)/")
 
-/** Цвет считается с w300. original на телеке качается секундами и часто не доезжает. */
-private fun String.washSample(): String = replace(tmdbSize, "/t/p/w300/")
+/** Кадр для цвета: главная с w1280, деталка с original. Постер не трогаем. */
+private fun String.washFile(original: Boolean): String =
+    replace(tmdbSize, if (original) "/t/p/original/" else "/t/p/w1280/")
 
 /** Тот же `drawPlexWash` в буфере 640px. Слой растягивается на экран, 4K кадр не считается. */
 @Composable
@@ -169,10 +170,15 @@ internal suspend fun Movie.extractTvWash(context: Context, fromBackdrop: Boolean
     return context.tvWashOf(other, frame = false)
 }
 
-internal suspend fun Context.tvWashOf(url: String, frame: Boolean): PosterWash? {
+internal suspend fun Context.tvWashOf(
+    url: String,
+    frame: Boolean,
+    original: Boolean = false,
+): PosterWash? {
+    val sample = if (frame) url.washFile(original) else url
     val result = imageLoader.execute(
         ImageRequest.Builder(this)
-            .data(url.washSample())
+            .data(sample)
             .allowHardware(false)
             .size(if (frame) 480 else 160, if (frame) 270 else 240)
             .scale(Scale.FIT)

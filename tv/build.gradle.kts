@@ -24,8 +24,8 @@ android {
         applicationId = "com.example.movie.tv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 29
-        versionName = "1.0.28"
+        versionCode = 30
+        versionName = "1.0.29"
 
         buildConfigField("String", "VOKINO_BASE_URL", "\"https://api.vokino.pro/\"")
         buildConfigField("String", "VOKINO_TOKEN", "\"${vokinoToken.replace("\"", "\\\"")}\"")

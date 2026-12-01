@@ -1163,6 +1163,8 @@ internal fun TvDetailPage(
     var spun by remember(movie.id) { mutableStateOf(false) }
     val shownStills = remember(movie.id) { mutableStateMapOf<String, Boolean>() }
     val autoFrames = settings.tvAutoFrames
+    fun washKey(url: String, original: Boolean) =
+        "${movie.id}|$fromFrame|$url" + if (original) "|original" else ""
     var trailerPage by remember(movie.id) { mutableStateOf<String?>(null) }
     var trailerMedia by remember(movie.id) { mutableStateOf<TrailerSources?>(null) }
     var trailerReady by remember(movie.id) { mutableStateOf(false) }
@@ -1217,11 +1219,11 @@ internal fun TvDetailPage(
     LaunchedEffect(spun, frame, frames, fromFrame, autoFrames) {
         if (!spun || !autoFrames || !fromFrame) return@LaunchedEffect
         val url = frames.getOrNull(frame) ?: return@LaunchedEffect
-        val key = "${movie.id}|$fromFrame|$url"
+        val key = washKey(url, true)
         val next = if (backdrop.washFor == key) {
             backdrop.settled
         } else {
-            context.tvWashOf(url, frame = true)?.also { wash ->
+            context.tvWashOf(url, frame = true, original = true)?.also { wash ->
                 backdrop.washFor = key
                 backdrop.settled = wash
             }
@@ -1235,11 +1237,11 @@ internal fun TvDetailPage(
         spun = false
         if (!fromFrame) return@LaunchedEffect
         val url = frames.firstOrNull() ?: return@LaunchedEffect
-        val key = "${movie.id}|$fromFrame|$url"
+        val key = washKey(url, true)
         val next = if (backdrop.washFor == key) {
             backdrop.settled
         } else {
-            context.tvWashOf(url, frame = true)?.also { wash ->
+            context.tvWashOf(url, frame = true, original = true)?.also { wash ->
                 backdrop.washFor = key
                 backdrop.settled = wash
             }
@@ -1270,11 +1272,11 @@ internal fun TvDetailPage(
             }
             val frameWash = async {
                 val url = frame ?: return@async null
-                val key = "${movie.id}|$fromFrame|$url"
+                val key = washKey(url, true)
                 if (backdrop.washFor == key) {
                     backdrop.settled
                 } else {
-                    context.tvWashOf(url, frame = true)?.also { wash ->
+                    context.tvWashOf(url, frame = true, original = true)?.also { wash ->
                         backdrop.washFor = key
                         backdrop.settled = wash
                     }
@@ -1293,9 +1295,9 @@ internal fun TvDetailPage(
         val catalog = movie.backdropUrl?.takeIf { it.isNotBlank() && it != poster }
         if (catalog != null) return@LaunchedEffect
         val frame = detailBackdrop?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        val key = "${movie.id}|$fromFrame|$frame"
+        val key = washKey(frame, true)
         val next = (if (backdrop.washFor == key) backdrop.settled else null)
-            ?: context.tvWashOf(frame, frame = true)?.also { wash ->
+            ?: context.tvWashOf(frame, frame = true, original = true)?.also { wash ->
                 backdrop.washFor = key
                 backdrop.settled = wash
             }
@@ -1320,46 +1322,40 @@ internal fun TvDetailPage(
         }
         if (card == null && frameUrl == null) return@LaunchedEffect
         suspend fun resolve(url: String, asFrame: Boolean): PosterWash? {
-            val key = "${movie.id}|$fromFrame|$url"
-            val sameFile = backdrop.washFor
-                ?.takeIf { it.startsWith("${movie.id}|$fromFrame|") }
-                ?.substringAfterLast('|')
-                ?.stillFile()
-            val known = when {
-                backdrop.washFor == key -> backdrop.settled
-                sameFile != null && sameFile == url.stillFile() -> backdrop.settled
-                else -> null
-            }
-            return known ?: context.tvWashOf(url, frame = asFrame)
+            val key = washKey(url, asFrame)
+            val known = if (backdrop.washFor == key) backdrop.settled else null
+            return known ?: context.tvWashOf(url, frame = asFrame, original = asFrame)
         }
-        fun commit(url: String, wash: PosterWash) {
-            backdrop.washFor = "${movie.id}|$fromFrame|$url"
+        fun commit(url: String, wash: PosterWash, asFrame: Boolean) {
+            backdrop.washFor = washKey(url, asFrame)
             backdrop.settled = wash
         }
         val frameDeferred = frameUrl?.let { url -> async { resolve(url, true) } }
         if (frameUrl != null && card != null) {
             val pending = frameDeferred ?: return@LaunchedEffect
             val cardWatch = launch {
-                val wash = resolve(card, card == catalog) ?: return@launch
+                val asFrame = card == catalog
+                val wash = resolve(card, asFrame) ?: return@launch
                 if (!isActive || pending.isCompleted) return@launch
-                commit(card, wash)
+                commit(card, wash, asFrame)
                 motion.glide(wash, 420)
             }
             val frameWash = pending.await()
             if (frameWash != null) {
                 cardWatch.cancel()
                 cardWatch.join()
-                commit(frameUrl, frameWash)
+                commit(frameUrl, frameWash, true)
                 motion.glide(frameWash)
             } else {
                 cardWatch.join()
             }
         } else {
             val url = frameUrl ?: card ?: return@LaunchedEffect
+            val asFrame = frameUrl != null || (fromFrame && url != poster)
             val wash = frameDeferred?.await()
-                ?: resolve(url, fromFrame && url != poster)
+                ?: resolve(url, asFrame)
                 ?: return@LaunchedEffect
-            commit(url, wash)
+            commit(url, wash, asFrame)
             motion.glide(wash)
         }
     }
