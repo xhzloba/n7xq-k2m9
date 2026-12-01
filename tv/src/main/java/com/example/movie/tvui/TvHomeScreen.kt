@@ -312,11 +312,16 @@ internal fun TvHomeScreen(
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
         if (frameUrl != null) {
+            val frameReady = remember(frameUrl, originalFrames) {
+                val full = frameUrl.frameSize(originalFrames)
+                context.imageLoader.memoryCache?.get(MemoryCache.Key(full)) != null
+            }
             TvSoftFrame(
                 url = frameUrl,
                 requestKey = originalFrames,
                 hold = settledRail,
                 carry = heroBackdrop != null && !heroFailed && frameUrl == heroBackdrop,
+                cover = frameReady,
                 requestOf = { tvFrameRequest(context, it, originalFrames) },
                 onError = { if (heroBackdrop != null && it == heroBackdrop) heroFailed = true },
                 modifier = Modifier
@@ -430,6 +435,7 @@ private fun TvSoftFrame(
     requestOf: (String) -> ImageRequest,
     hold: Any? = null,
     carry: Boolean = true,
+    cover: Boolean = true,
     modifier: Modifier = Modifier,
     onSuccess: (String) -> Unit = {},
     onError: (String) -> Unit = {},
@@ -456,7 +462,7 @@ private fun TvSoftFrame(
         incoming = null
     }
     val fade = alpha.value
-    val baseUrl = under?.takeIf { it != url && underCarry }
+    val baseUrl = under?.takeIf { it != url && underCarry && cover }
     val baseModel = remember(baseUrl, requestKey) { baseUrl?.let(requestOf) }
     val topModel = remember(url, requestKey) { requestOf(url) }
     Box(modifier) {
@@ -903,10 +909,7 @@ private fun TvRailRow(
     LaunchedEffect(active, rail.id, count, menuFocused, visible, hold) {
         if (!active || !visible || menuFocused || hold) return@LaunchedEffect
         val index = if (pinned[0] >= 0) {
-            val saved = pinned[0].coerceIn(0, (count - 1).coerceAtLeast(0))
-            pinned[0] = -1
-            onPick(saved)
-            saved
+            pinned[0].coerceIn(0, (count - 1).coerceAtLeast(0))
         } else {
             selected
         }
@@ -914,27 +917,44 @@ private fun TvRailRow(
         repeat(8) {
             val moved = runCatching { requester.requestFocus() }
             val value = moved.getOrNull()
-            if (moved.isSuccess && value != false) return@LaunchedEffect
+            if (moved.isSuccess && value != false) {
+                if (pinned[0] >= 0) {
+                    pinned[0] = -1
+                    if (index != selected) onPick(index)
+                }
+                return@LaunchedEffect
+            }
             delay(40)
         }
     }
     var wasActive by remember(rail.id) { mutableStateOf(false) }
-    LaunchedEffect(active, selected, count) {
+    var heldRow by remember(rail.id) { mutableStateOf(false) }
+    LaunchedEffect(active, selected, count, hold) {
+        if (hold) {
+            heldRow = true
+            return@LaunchedEffect
+        }
         if (!active || count == 0) {
             wasActive = false
+            heldRow = false
             return@LaunchedEffect
         }
         val enter = !wasActive
+        val back = heldRow
         wasActive = true
+        heldRow = false
         val parked = listState.firstVisibleItemIndex == selected
-        if (enter && parked) return@LaunchedEffect
+        if ((enter || back) && parked) return@LaunchedEffect
         val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selected }
         if (visible == null) {
             listState.scrollToItem(selected)
             return@LaunchedEffect
         }
         val delta = visible.offset - listState.layoutInfo.beforeContentPadding
-        if (delta != 0) {
+        if (delta == 0) return@LaunchedEffect
+        if (back) {
+            listState.scroll { scrollBy(delta.toFloat()) }
+        } else {
             listState.animateScrollBy(delta.toFloat(), tween(110, easing = FastOutSlowInEasing))
         }
     }
@@ -1025,9 +1045,10 @@ private fun TvRailRow(
                 itemsIndexed(movies, key = { index, item -> "${item.id}#$index" }) { index, item ->
                     val interaction = remember { MutableInteractionSource() }
                     var focused by remember { mutableStateOf(false) }
+                    val lifted = focused || (hold && active && (index == selected || index == pinned[0]))
                     val scale by animateFloatAsState(
-                        targetValue = if (focused) 1.06f else 1f,
-                        animationSpec = tween(160),
+                        targetValue = if (lifted) 1.06f else 1f,
+                        animationSpec = tween(if (hold) 0 else 160),
                         label = "poster",
                     )
                     Box(
@@ -1041,7 +1062,10 @@ private fun TvRailRow(
                             .focusRequester(requesters[index])
                             .onFocusChanged {
                                 focused = it.isFocused
-                                if (it.isFocused && active && !hold) onPick(index)
+                                if (!it.isFocused || !active || hold) return@onFocusChanged
+                                val kept = pinned[0]
+                                if (kept >= 0 && index != kept) return@onFocusChanged
+                                onPick(index)
                             }
                             .onPreviewKeyEvent { event ->
                                 if (!focused) return@onPreviewKeyEvent false
@@ -1071,7 +1095,8 @@ private fun TvRailRow(
                                 }
                             }
                             .focusProperties {
-                                canFocus = visible && !hold && (active || focused)
+                                val kept = pinned[0]
+                                canFocus = visible && !hold && (active || focused) && (kept < 0 || index == kept)
                                 up = FocusRequester.Cancel
                                 down = FocusRequester.Cancel
                                 if (upFocus != null) up = upFocus
@@ -1081,11 +1106,16 @@ private fun TvRailRow(
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,
-                                onClick = { if (active && !hold) onOpen(item) },
+                                onClick = {
+                                    if (active && !hold) {
+                                        pinned[0] = index
+                                        onOpen(item)
+                                    }
+                                },
                             )
                             .border(
                                 width = 2.dp,
-                                color = if (focused) Color.White else Color.Transparent,
+                                color = if (lifted) Color.White else Color.Transparent,
                                 shape = PosterShape,
                             )
                             .clip(PosterShape)
