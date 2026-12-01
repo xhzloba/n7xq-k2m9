@@ -1,7 +1,6 @@
 package com.example.movie.tvui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOut
@@ -61,6 +60,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -111,6 +111,8 @@ import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.presentation.palette.PosterWash
 import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.ui.theme.PosterShape
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
@@ -218,22 +220,35 @@ internal fun TvHomeScreen(
     val originalFrames = settings.tvOriginalFrames
     val motion = remember { TvWashMotion() }
     val cache = remember { HashMap<String, PosterWashCache>() }
-    LaunchedEffect(visible, settled?.id, settled?.backdropUrl, settled?.posterUrl, fromFrame) {
+    LaunchedEffect(visible, shown?.id, pick, activeRail?.id, fromFrame) {
         if (!visible) return@LaunchedEffect
-        val item = settled ?: return@LaunchedEffect
-        val url = item.washSource(fromFrame)
-        val key = "${item.id}|$fromFrame|$url"
-        val cached = cache[key]
-        val next = if (cached != null && cached.url == url) {
-            cached.wash
-        } else {
-            item.extractTvWash(context, fromFrame)?.also { wash ->
-                cache[key] = PosterWashCache(url, wash)
+        val rail = activeRail ?: return@LaunchedEffect
+        listOf(pick - 1, pick + 1, pick + 2).mapNotNull { rail.movies.getOrNull(it) }
+            .distinctBy { it.id }
+            .forEach { item ->
+                launch {
+                    val url = item.washSource(fromFrame) ?: return@launch
+                    val key = "${item.id}|$fromFrame|$url"
+                    if (cache[key]?.url == url) return@launch
+                    val wash = item.extractTvWash(context, fromFrame) ?: return@launch
+                    if (cache[key]?.url == url) return@launch
+                    cache[key] = PosterWashCache(url, wash)
+                }
             }
+    }
+    LaunchedEffect(visible, shown?.id, shown?.backdropUrl, shown?.posterUrl, fromFrame) {
+        if (!visible) return@LaunchedEffect
+        val item = shown ?: return@LaunchedEffect
+        val url = item.washSource(fromFrame) ?: return@LaunchedEffect
+        val key = "${item.id}|$fromFrame|$url"
+        val ready = cache[key]?.takeIf { it.url == url }?.wash
+        val next = ready ?: item.extractTvWash(context, fromFrame)?.also { wash ->
+            cache[key] = PosterWashCache(url, wash)
         } ?: return@LaunchedEffect
+        if (shown?.id != item.id) return@LaunchedEffect
         backdrop.washFor = key
         backdrop.settled = next
-        motion.glide(next, 760, EaseInOut)
+        if (!motion.holds(next)) motion.glide(next, 640, EaseInOut)
     }
 
     val heroBackdrop = settled?.backdropUrl?.takeIf { it.isNotBlank() }
@@ -292,16 +307,13 @@ internal fun TvHomeScreen(
         TvWashLayer(motion, backdrop, visible)
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
-        val backdropRequest = remember(frameUrl, originalFrames) {
-            frameUrl?.let { tvFrameRequest(context, it, originalFrames) }
-        }
-        if (backdropRequest != null) {
-            AsyncImage(
-                model = backdropRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.CenterEnd,
-                onError = { if (heroBackdrop != null && frameUrl == heroBackdrop) heroFailed = true },
+        if (frameUrl != null) {
+            TvSoftFrame(
+                url = frameUrl,
+                requestKey = originalFrames,
+                carry = heroBackdrop != null && !heroFailed && frameUrl == heroBackdrop,
+                requestOf = { tvFrameRequest(context, it, originalFrames) },
+                onError = { if (heroBackdrop != null && it == heroBackdrop) heroFailed = true },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .width(backdropW)
@@ -404,6 +416,75 @@ private fun tvFrameRequest(
         .placeholderMemoryCacheKey(key)
         .crossfade(false)
         .build()
+}
+
+@Composable
+private fun TvSoftFrame(
+    url: String,
+    requestKey: Any?,
+    requestOf: (String) -> ImageRequest,
+    hold: Any? = null,
+    carry: Boolean = true,
+    modifier: Modifier = Modifier,
+    onSuccess: (String) -> Unit = {},
+    onError: (String) -> Unit = {},
+) {
+    var under by remember(hold) { mutableStateOf<String?>(null) }
+    var underCarry by remember(hold) { mutableStateOf(true) }
+    var incoming by remember(hold) { mutableStateOf<String?>(null) }
+    var armed by remember(hold) { mutableStateOf<String?>(null) }
+    val currentUrl by rememberUpdatedState(url)
+    val carryNow by rememberUpdatedState(carry)
+    val alpha = remember(hold) { Animatable(0f) }
+    LaunchedEffect(incoming) {
+        val next = incoming ?: return@LaunchedEffect
+        alpha.snapTo(0f)
+        armed = next
+        alpha.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+        if (incoming != next || currentUrl != next) {
+            if (armed == next) armed = null
+            return@LaunchedEffect
+        }
+        under = next
+        underCarry = carryNow
+        armed = null
+        incoming = null
+    }
+    val fade = alpha.value
+    val baseUrl = under?.takeIf { it != url && underCarry }
+    val baseModel = remember(baseUrl, requestKey) { baseUrl?.let(requestOf) }
+    val topModel = remember(url, requestKey) { requestOf(url) }
+    Box(modifier) {
+        if (baseModel != null) {
+            AsyncImage(
+                model = baseModel,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.CenterEnd,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        AsyncImage(
+            model = topModel,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.CenterEnd,
+            onSuccess = {
+                onSuccess(url)
+                if (under != url && incoming != url) incoming = url
+            },
+            onError = { onError(url) },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    this.alpha = when {
+                        under == url -> 1f
+                        armed == url -> fade
+                        else -> 0f
+                    }
+                },
+        )
+    }
 }
 
 private class PosterWashCache(
@@ -1162,9 +1243,26 @@ internal fun TvDetailPage(
     var frame by remember(movie.id) { mutableIntStateOf(0) }
     var spun by remember(movie.id) { mutableStateOf(false) }
     val shownStills = remember(movie.id) { mutableStateMapOf<String, Boolean>() }
+    val washAhead = remember(movie.id) { HashMap<String, Deferred<PosterWash?>>() }
+    val washScope = rememberCoroutineScope()
+    fun queueFrameWash(url: String): Deferred<PosterWash?> {
+        val key = "${movie.id}|$fromFrame|$url"
+        washAhead[key]?.let { return it }
+        val held = if (backdrop.washFor == key) backdrop.settled else null
+        if (held != null) {
+            val ready = CompletableDeferred(held)
+            washAhead[key] = ready
+            return ready
+        }
+        val job = washScope.async {
+            val wash = context.tvWashOf(url, frame = true)
+            if (wash == null) washAhead.remove(key)
+            wash
+        }
+        washAhead[key] = job
+        return job
+    }
     val autoFrames = settings.tvAutoFrames
-    fun washKey(url: String, original: Boolean) =
-        "${movie.id}|$fromFrame|$url" + if (original) "|original" else ""
     var trailerPage by remember(movie.id) { mutableStateOf<String?>(null) }
     var trailerMedia by remember(movie.id) { mutableStateOf<TrailerSources?>(null) }
     var trailerReady by remember(movie.id) { mutableStateOf(false) }
@@ -1196,6 +1294,13 @@ internal fun TvDetailPage(
         trailerMedia = null
         trailerReady = false
     }
+    LaunchedEffect(movie.id, frames, fromFrame, autoFrames) {
+        if (!autoFrames || !fromFrame || frames.size < 2) return@LaunchedEffect
+        for (index in 1 until frames.size) {
+            if (!isActive) return@LaunchedEffect
+            queueFrameWash(frames[index]).await()
+        }
+    }
     LaunchedEffect(visible, autoFrames, frames, frame, trailerPage, originalFrames) {
         if (!visible || !autoFrames || trailerPage != null || frames.size < 2) return@LaunchedEffect
         val current = frames.getOrNull(frame) ?: return@LaunchedEffect
@@ -1208,8 +1313,10 @@ internal fun TvDetailPage(
             frame = next
             return@LaunchedEffect
         }
+        val nextUrl = frames[next]
+        queueFrameWash(nextUrl)
         val preload = launch {
-            runCatching { context.imageLoader.execute(tvFrameRequest(context, frames[next], originalFrames)) }
+            runCatching { context.imageLoader.execute(tvFrameRequest(context, nextUrl, originalFrames)) }
         }
         delay(TvAutoFrameMs)
         withTimeoutOrNull(1_500) { preload.join() }
@@ -1219,17 +1326,12 @@ internal fun TvDetailPage(
     LaunchedEffect(spun, frame, frames, fromFrame, autoFrames) {
         if (!spun || !autoFrames || !fromFrame) return@LaunchedEffect
         val url = frames.getOrNull(frame) ?: return@LaunchedEffect
-        val key = washKey(url, true)
-        val next = if (backdrop.washFor == key) {
-            backdrop.settled
-        } else {
-            context.tvWashOf(url, frame = true, original = true)?.also { wash ->
-                backdrop.washFor = key
-                backdrop.settled = wash
-            }
-        } ?: return@LaunchedEffect
+        val key = "${movie.id}|$fromFrame|$url"
+        val next = queueFrameWash(url).await() ?: return@LaunchedEffect
         if (!spun || !autoFrames) return@LaunchedEffect
-        motion.glide(next)
+        backdrop.washFor = key
+        backdrop.settled = next
+        if (!motion.holds(next)) motion.glide(next)
     }
     LaunchedEffect(autoFrames) {
         if (autoFrames || !spun) return@LaunchedEffect
@@ -1237,11 +1339,11 @@ internal fun TvDetailPage(
         spun = false
         if (!fromFrame) return@LaunchedEffect
         val url = frames.firstOrNull() ?: return@LaunchedEffect
-        val key = washKey(url, true)
+        val key = "${movie.id}|$fromFrame|$url"
         val next = if (backdrop.washFor == key) {
             backdrop.settled
         } else {
-            context.tvWashOf(url, frame = true, original = true)?.also { wash ->
+            context.tvWashOf(url, frame = true)?.also { wash ->
                 backdrop.washFor = key
                 backdrop.settled = wash
             }
@@ -1272,11 +1374,11 @@ internal fun TvDetailPage(
             }
             val frameWash = async {
                 val url = frame ?: return@async null
-                val key = washKey(url, true)
+                val key = "${movie.id}|$fromFrame|$url"
                 if (backdrop.washFor == key) {
                     backdrop.settled
                 } else {
-                    context.tvWashOf(url, frame = true, original = true)?.also { wash ->
+                    context.tvWashOf(url, frame = true)?.also { wash ->
                         backdrop.washFor = key
                         backdrop.settled = wash
                     }
@@ -1295,9 +1397,9 @@ internal fun TvDetailPage(
         val catalog = movie.backdropUrl?.takeIf { it.isNotBlank() && it != poster }
         if (catalog != null) return@LaunchedEffect
         val frame = detailBackdrop?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        val key = washKey(frame, true)
+        val key = "${movie.id}|$fromFrame|$frame"
         val next = (if (backdrop.washFor == key) backdrop.settled else null)
-            ?: context.tvWashOf(frame, frame = true, original = true)?.also { wash ->
+            ?: context.tvWashOf(frame, frame = true)?.also { wash ->
                 backdrop.washFor = key
                 backdrop.settled = wash
             }
@@ -1322,12 +1424,18 @@ internal fun TvDetailPage(
         }
         if (card == null && frameUrl == null) return@LaunchedEffect
         suspend fun resolve(url: String, asFrame: Boolean): PosterWash? {
-            val key = washKey(url, asFrame)
-            val known = if (backdrop.washFor == key) backdrop.settled else null
-            return known ?: context.tvWashOf(url, frame = asFrame, original = asFrame)
+            val key = "${movie.id}|$fromFrame|$url"
+            if (backdrop.washFor == key) return backdrop.settled
+            val previous = backdrop.washFor
+                ?.takeIf { it.startsWith("${movie.id}|$fromFrame|") }
+                ?.substringAfterLast('|')
+            if (asFrame && previous != null && previous.stillFile() == url.stillFile()) {
+                return backdrop.settled
+            }
+            return context.tvWashOf(url, frame = asFrame)
         }
-        fun commit(url: String, wash: PosterWash, asFrame: Boolean) {
-            backdrop.washFor = washKey(url, asFrame)
+        fun commit(url: String, wash: PosterWash) {
+            backdrop.washFor = "${movie.id}|$fromFrame|$url"
             backdrop.settled = wash
         }
         val frameDeferred = frameUrl?.let { url -> async { resolve(url, true) } }
@@ -1337,14 +1445,14 @@ internal fun TvDetailPage(
                 val asFrame = card == catalog
                 val wash = resolve(card, asFrame) ?: return@launch
                 if (!isActive || pending.isCompleted) return@launch
-                commit(card, wash, asFrame)
+                commit(card, wash)
                 motion.glide(wash, 420)
             }
             val frameWash = pending.await()
             if (frameWash != null) {
                 cardWatch.cancel()
                 cardWatch.join()
-                commit(frameUrl, frameWash, true)
+                commit(frameUrl, frameWash)
                 motion.glide(frameWash)
             } else {
                 cardWatch.join()
@@ -1355,7 +1463,7 @@ internal fun TvDetailPage(
             val wash = frameDeferred?.await()
                 ?: resolve(url, asFrame)
                 ?: return@LaunchedEffect
-            commit(url, wash, asFrame)
+            commit(url, wash)
             motion.glide(wash)
         }
     }
@@ -1367,9 +1475,6 @@ internal fun TvDetailPage(
     val frameUrl = frames.getOrNull(shownIndex)
         ?: shown.backdropUrl?.takeIf { it.isNotBlank() }
         ?: shown.posterUrl
-    val frameRequest = remember(frameUrl, originalFrames) {
-        frameUrl?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it, originalFrames) }
-    }
     val painted = motion.current()
     SideEffect { backdrop.shown = painted }
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -1377,32 +1482,21 @@ internal fun TvDetailPage(
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
         val textW = (maxWidth * 0.50f - TvRailInset).coerceIn(240.dp, 560.dp)
-        if (frameRequest != null && !trailerReady) {
-            Crossfade(
-                targetState = frameUrl,
-                animationSpec = if (autoFrames && spun) tween(680) else snap(),
-                label = "tvFrame",
+        val still = frameUrl?.takeIf { it.isNotBlank() }
+        if (still != null && !trailerReady) {
+            TvSoftFrame(
+                url = still,
+                requestKey = originalFrames,
+                hold = movie.id,
+                requestOf = { tvFrameRequest(context, it, originalFrames) },
+                onSuccess = { shownStills[it] = true },
+                onError = { shownStills[it] = false },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .width(backdropW)
                     .height(backdropH)
                     .cornerFade(),
-            ) { url ->
-                val request = remember(url, originalFrames) {
-                    url?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it, originalFrames) }
-                }
-                if (request != null) {
-                    AsyncImage(
-                        model = request,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.CenterEnd,
-                        onSuccess = { if (url != null) shownStills[url] = true },
-                        onError = { if (url != null) shownStills[url] = false },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
+            )
         }
         if (trailerPage != null) {
             Box(

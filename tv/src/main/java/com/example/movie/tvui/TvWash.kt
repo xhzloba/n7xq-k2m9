@@ -92,15 +92,23 @@ internal class TvWashMotion(
             launch { bottomLeft.snapTo(wash.bottomLeft) }
         }
     }
+
+    fun holds(wash: PosterWash): Boolean =
+        topLeft.value == wash.topLeft &&
+            topRight.value == wash.topRight &&
+            bottomRight.value == wash.bottomRight &&
+            bottomLeft.value == wash.bottomLeft
 }
 
 private const val WashBufferWidth = 640
 
 private val tmdbSize = Regex("/t/p/(?:original|w\\d+)/")
 
-/** Кадр для цвета: главная с w1280, деталка с original. Постер не трогаем. */
-private fun String.washFile(original: Boolean): String =
-    replace(tmdbSize, if (original) "/t/p/original/" else "/t/p/w1280/")
+/** null оставляет адрес как пришёл. Главная передаёт w1280. */
+private fun String.tmdbSized(size: String?): String {
+    if (size == null) return this
+    return replace(tmdbSize, "/t/p/$size/")
+}
 
 /** Тот же `drawPlexWash` в буфере 640px. Слой растягивается на экран, 4K кадр не считается. */
 @Composable
@@ -160,7 +168,8 @@ internal fun Movie.washSource(fromBackdrop: Boolean): String? = if (fromBackdrop
 /** UltraPlex тем же `plexWash`, что на мобилке. По кадру — backdrop, без него постер. Выключено — постер. */
 internal suspend fun Movie.extractTvWash(context: Context, fromBackdrop: Boolean): PosterWash? {
     val url = washSource(fromBackdrop) ?: return null
-    val primary = context.tvWashOf(url, frame = fromBackdrop && url == backdropUrl)
+    val asFrame = fromBackdrop && url == backdropUrl
+    val primary = context.tvWashOf(url, frame = asFrame, tmdb = if (asFrame) "w1280" else null)
     if (primary != null) return primary
     val other = if (fromBackdrop) {
         posterUrl?.takeIf { it.isNotBlank() && it != url }
@@ -173,9 +182,9 @@ internal suspend fun Movie.extractTvWash(context: Context, fromBackdrop: Boolean
 internal suspend fun Context.tvWashOf(
     url: String,
     frame: Boolean,
-    original: Boolean = false,
+    tmdb: String? = null,
 ): PosterWash? {
-    val sample = if (frame) url.washFile(original) else url
+    val sample = if (frame) url.tmdbSized(tmdb) else url
     val result = imageLoader.execute(
         ImageRequest.Builder(this)
             .data(sample)
