@@ -312,16 +312,12 @@ internal fun TvHomeScreen(
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
         if (frameUrl != null) {
-            val frameReady = remember(frameUrl, originalFrames) {
-                val full = frameUrl.frameSize(originalFrames)
-                context.imageLoader.memoryCache?.get(MemoryCache.Key(full)) != null
-            }
             TvSoftFrame(
                 url = frameUrl,
                 requestKey = originalFrames,
                 hold = settledRail,
                 carry = heroBackdrop != null && !heroFailed && frameUrl == heroBackdrop,
-                cover = frameReady,
+                cover = false,
                 requestOf = { tvFrameRequest(context, it, originalFrames) },
                 onError = { if (heroBackdrop != null && it == heroBackdrop) heroFailed = true },
                 modifier = Modifier
