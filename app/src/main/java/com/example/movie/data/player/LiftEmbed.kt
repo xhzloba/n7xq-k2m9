@@ -118,15 +118,22 @@ internal fun parseLiftEmbed(
     return WatchPlayback(single)
 }
 
-internal data class TrailerSources(val video: String, val audio: String?)
+internal data class TrailerSources(
+    val video: String,
+    val audio: String?,
+    /** Мастер HLS, если из него вырезан отдельный вариант. Плеер с лимитом высоты берёт его сам. */
+    val ladder: String? = null,
+)
 
 internal fun fetchTrailerSources(pageUrl: String): TrailerSources {
     val master = fetchLiftStream(pageUrl).stream.url
     if (!master.substringBefore('?').endsWith(".m3u8")) return TrailerSources(master, null)
     val text = fetchText(master, pageUrl) ?: return TrailerSources(master, null)
+    val variant = mediaPlaylist(master, text)
     return TrailerSources(
-        video = mediaPlaylist(master, text) ?: master,
+        video = variant ?: master,
         audio = audioPlaylist(master, text),
+        ladder = variant?.let { master },
     )
 }
 

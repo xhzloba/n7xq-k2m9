@@ -61,7 +61,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -94,25 +93,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.RadialGradient
-import android.graphics.Shader
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.media.MediaPlayer
-import android.net.Uri
-import android.view.Surface
-import android.view.TextureView
-import android.view.View
-import android.widget.FrameLayout
 import android.widget.Toast
 import coil.compose.AsyncImage
 import coil.imageLoader
@@ -124,7 +106,6 @@ import com.example.movie.data.player.TrailerSources
 import com.example.movie.data.player.fetchTrailerSources
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.FranchiseTrailer
-import com.example.movie.data.player.LIFT_USER_AGENT
 import com.example.movie.domain.model.Movie
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.presentation.settings.LocalUserSettings
@@ -459,208 +440,6 @@ internal fun Modifier.cornerFade(): Modifier = graphicsLayer {
 }
 
 private fun Modifier.offsetY(y: () -> Int): Modifier = offset { IntOffset(0, y()) }
-
-@Composable
-private fun TvFadedTrailer(
-    url: String,
-    audio: String?,
-    referer: String?,
-    modifier: Modifier = Modifier,
-    onReady: () -> Unit,
-    onFailed: () -> Unit,
-) {
-    val failed by rememberUpdatedState(onFailed)
-    val ready by rememberUpdatedState(onReady)
-    AndroidView(
-        modifier = modifier,
-        factory = { context ->
-            val host = FrameLayout(context)
-            host.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            val texture = TextureView(context).apply {
-                isOpaque = false
-                var frameSeen = false
-                val player = MediaPlayer()
-                val soundtrack = if (audio != null) MediaPlayer() else null
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                    .build()
-                val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                    .setAudioAttributes(attrs)
-                    .build()
-                tag = TrailerPlayback(player, soundtrack, focus)
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(
-                        surface: android.graphics.SurfaceTexture,
-                        width: Int,
-                        height: Int,
-                    ) {
-                        player.setSurface(Surface(surface))
-                        player.setAudioAttributes(attrs)
-                        player.setVolume(1f, 1f)
-                        player.isLooping = true
-                        player.setOnVideoSizeChangedListener { _, videoWidth, videoHeight ->
-                            showTrailerFrame(videoWidth, videoHeight)
-                        }
-                        player.setOnPreparedListener { prepared ->
-                            showTrailerFrame(prepared.videoWidth, prepared.videoHeight)
-                            prepared.setVolume(1f, 1f)
-                            context.getSystemService(AudioManager::class.java)?.requestAudioFocus(focus)
-                            prepared.start()
-                        }
-                        player.setOnCompletionListener { finished ->
-                            finished.seekTo(0)
-                            finished.start()
-                        }
-                        player.setOnErrorListener { _, _, _ ->
-                            failed()
-                            true
-                        }
-                        val headers = HashMap<String, String>()
-                        headers["User-Agent"] = LIFT_USER_AGENT
-                        val origin = referer?.let(Uri::parse)
-                        if (origin?.host != null) headers["Referer"] = "${origin.scheme}://${origin.host}/"
-                        val started = runCatching {
-                            player.setDataSource(context, Uri.parse(url), headers)
-                            player.prepareAsync()
-                        }
-                        if (started.isFailure) failed()
-                        if (soundtrack != null && audio != null) {
-                            soundtrack.setAudioAttributes(attrs)
-                            soundtrack.isLooping = true
-                            soundtrack.setVolume(1f, 1f)
-                            soundtrack.setOnPreparedListener { it.start() }
-                            soundtrack.setOnErrorListener { _, _, _ -> true }
-                            runCatching {
-                                soundtrack.setDataSource(context, Uri.parse(audio), headers)
-                                soundtrack.prepareAsync()
-                            }
-                        }
-                    }
-
-                    override fun onSurfaceTextureSizeChanged(
-                        surface: android.graphics.SurfaceTexture,
-                        width: Int,
-                        height: Int,
-                    ) {
-                        showTrailerFrame(player.videoWidth, player.videoHeight)
-                    }
-
-                    override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean {
-                        runCatching { player.setSurface(null) }
-                        return true
-                    }
-
-                    override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) {
-                        host.invalidate()
-                        if (frameSeen) return
-                        frameSeen = true
-                        ready()
-                    }
-                }
-            }
-            host.addView(
-                texture,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                ),
-            )
-            host.addView(
-                TrailerFade(context),
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                ),
-            )
-            host.tag = texture.tag
-            host
-        },
-        onRelease = { host ->
-            val playback = host.tag as? TrailerPlayback ?: return@AndroidView
-            host.tag = null
-            val texture = host.getChildAt(0) as? TextureView
-            texture?.surfaceTextureListener = null
-            host.context.getSystemService(AudioManager::class.java)
-                ?.abandonAudioFocusRequest(playback.focus)
-            runCatching { playback.soundtrack?.reset() }
-            playback.soundtrack?.release()
-            runCatching { playback.player.reset() }
-            playback.player.release()
-        },
-    )
-}
-
-private class TrailerPlayback(
-    val player: MediaPlayer,
-    val soundtrack: MediaPlayer?,
-    val focus: AudioFocusRequest,
-)
-
-private fun TextureView.showTrailerFrame(videoWidth: Int, videoHeight: Int) {
-    if (videoWidth <= 0 || videoHeight <= 0) return
-    post {
-        if (width <= 0 || height <= 0) return@post
-        val viewW = width.toFloat()
-        val viewH = height.toFloat()
-        val videoRatio = videoWidth.toFloat() / videoHeight
-        val viewRatio = viewW / viewH
-        val sx: Float
-        val sy: Float
-        if (videoRatio > viewRatio) {
-            val fill = videoRatio / viewRatio
-            val zoom = 1f + (fill - 1f) * 0.72f
-            sx = zoom
-            sy = (viewRatio / videoRatio) * zoom
-        } else {
-            sx = videoRatio / viewRatio
-            sy = 1f
-        }
-        setTransform(android.graphics.Matrix().apply { setScale(sx, sy, viewW / 2f, viewH / 2f) })
-    }
-}
-
-private fun mask(color: Long): Int = color.toInt()
-
-private class TrailerFade(context: android.content.Context) : View(context) {
-    private val paint = Paint().apply {
-        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
-        paint.shader = LinearGradient(
-            0f, 0f, w, 0f,
-            intArrayOf(mask(0x00000000), mask(0x0F000000), mask(0x33000000), mask(0x6B000000), mask(0xAD000000), mask(0xE0000000), mask(0xFF000000), mask(0xFF000000)),
-            floatArrayOf(0f, 0.10f, 0.22f, 0.34f, 0.46f, 0.58f, 0.68f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = LinearGradient(
-            0f, 0f, 0f, h,
-            intArrayOf(mask(0xFF000000), mask(0xFF000000), mask(0x66000000), mask(0x14000000), mask(0x00000000)),
-            floatArrayOf(0f, 0.44f, 0.66f, 0.86f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = RadialGradient(
-            w, 0f, h * 0.78f,
-            intArrayOf(mask(0x00000000), mask(0x33000000), mask(0x9E000000), mask(0xFF000000), mask(0xFF000000)),
-            floatArrayOf(0f, 0.16f, 0.38f, 0.58f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = LinearGradient(
-            0f, 0f, w, 0f,
-            intArrayOf(mask(0xFF000000), mask(0xFF000000), mask(0x80000000), mask(0x29000000), mask(0x00000000)),
-            floatArrayOf(0f, 0.74f, 0.86f, 0.94f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(0f, 0f, w, h, paint)
-    }
-}
 
 private data class HeroFacts(
     val runtime: Int?,
@@ -1568,9 +1347,10 @@ internal fun TvDetailPage(
                 if (media != null) {
                     key(trailerPage) {
                         TvFadedTrailer(
-                            url = media.video,
-                            audio = media.audio,
+                            url = media.ladder ?: media.video,
+                            audio = if (media.ladder == null) media.audio else null,
                             referer = trailerPage,
+                            wash = motion.current(),
                             modifier = Modifier.fillMaxSize(),
                             onReady = { trailerReady = true },
                             onFailed = {
