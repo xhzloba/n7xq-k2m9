@@ -185,24 +185,28 @@ internal fun TvHomeScreen(
     }
     val shown = if (railEmpty) null else movie ?: held
     var settled by remember { mutableStateOf(shown) }
+    var settledRail by remember { mutableStateOf(activeRail?.id) }
     var settledNeighbors by remember { mutableStateOf<List<Movie>>(emptyList()) }
-    LaunchedEffect(pick, shown?.id) {
+    LaunchedEffect(pick, shown?.id, activeRail?.id) {
         if (shown == null) {
             settled = null
+            settledRail = activeRail?.id
             settledNeighbors = emptyList()
             return@LaunchedEffect
         }
         if (settled?.id == null) {
             settled = shown
+            settledRail = activeRail?.id
             settledNeighbors = listOfNotNull(
                 activeRail?.movies?.getOrNull(pick + 1),
                 activeRail?.movies?.getOrNull(pick - 1),
             )
             return@LaunchedEffect
         }
-        if (settled?.id == shown?.id) return@LaunchedEffect
+        if (settled?.id == shown?.id && settledRail == activeRail?.id) return@LaunchedEffect
         delay(110)
         settled = shown
+        settledRail = activeRail?.id
         settledNeighbors = listOfNotNull(
             activeRail?.movies?.getOrNull(pick + 1),
             activeRail?.movies?.getOrNull(pick - 1),
@@ -311,6 +315,7 @@ internal fun TvHomeScreen(
             TvSoftFrame(
                 url = frameUrl,
                 requestKey = originalFrames,
+                hold = settledRail,
                 carry = heroBackdrop != null && !heroFailed && frameUrl == heroBackdrop,
                 requestOf = { tvFrameRequest(context, it, originalFrames) },
                 onError = { if (heroBackdrop != null && it == heroBackdrop) heroFailed = true },
