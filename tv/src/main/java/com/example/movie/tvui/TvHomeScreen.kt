@@ -108,10 +108,12 @@ import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.FranchiseTrailer
 import com.example.movie.domain.model.Movie
 import com.example.movie.presentation.shell.ShellIcons
+import com.example.movie.presentation.palette.PosterWash
 import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.ui.theme.PosterShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -1105,8 +1107,10 @@ internal fun TvDetailPage(
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val fromFrame = settings.plexBackdrop
     val motion = remember(movie.id) {
+        val leaving = backdrop.shown
         val held = if (posterFirst) backdrop.posterHold else null
         when {
+            leaving != null -> TvWashMotion(leaving)
             held != null -> TvWashMotion(held)
             seedWash && !posterFirst -> TvWashMotion(backdrop.wash)
             else -> TvWashMotion()
@@ -1119,7 +1123,6 @@ internal fun TvDetailPage(
     var frame by remember(movie.id) { mutableIntStateOf(0) }
     var spun by remember(movie.id) { mutableStateOf(false) }
     val shownStills = remember(movie.id) { mutableStateMapOf<String, Boolean>() }
-    var detailReady by remember(movie.id) { mutableStateOf(false) }
     val autoFrames = settings.tvAutoFrames
     var trailerPage by remember(movie.id) { mutableStateOf<String?>(null) }
     var trailerMedia by remember(movie.id) { mutableStateOf<TrailerSources?>(null) }
@@ -1260,36 +1263,66 @@ internal fun TvDetailPage(
             ?: return@LaunchedEffect
         motion.glide(next)
     }
-    LaunchedEffect(movie.id, movie.backdropUrl, movie.posterUrl, fromFrame, detailReady, detailBackdrop) {
+    LaunchedEffect(movie.id, movie.backdropUrl, movie.posterUrl, fromFrame, detailBackdrop) {
         if (posterFirst) return@LaunchedEffect
         val poster = movie.posterUrl?.takeIf { it.isNotBlank() }
         val catalog = movie.backdropUrl?.takeIf { it.isNotBlank() && it != poster }
-        val frame = detailBackdrop?.takeIf { it.isNotBlank() } ?: catalog
-        val url = when {
-            !fromFrame -> poster ?: movie.backdropUrl?.takeIf { it.isNotBlank() }
-            frame != null -> frame
-            detailReady -> poster
-            else -> null
-        } ?: return@LaunchedEffect
-        val key = "${movie.id}|$fromFrame|$url"
-        val known = if (backdrop.washFor == key) backdrop.settled else null
-        if (known != null) {
-            motion.glide(known)
-            return@LaunchedEffect
+        val detailFrame = detailBackdrop?.takeIf { it.isNotBlank() }
+        // Постер уже на карточке. Кадр деталки приходит позже и не должен держать прошлый фильм.
+        val card = if (fromFrame) catalog ?: poster else poster ?: movie.backdropUrl?.takeIf { it.isNotBlank() }
+        val frameUrl = if (
+            fromFrame &&
+            detailFrame != null &&
+            (card == null || detailFrame.stillFile() != card.stillFile())
+        ) {
+            detailFrame
+        } else {
+            null
         }
-        val previous = backdrop.washFor
-            ?.takeIf { it.startsWith("${movie.id}|$fromFrame|") }
-            ?.substringAfterLast('|')
-        // Тот же кадр в original не перекрашиваем, но доезжаем до уже посчитанного цвета.
-        if (fromFrame && previous != null && previous.stillFile() == url.stillFile()) {
-            backdrop.settled?.let { motion.glide(it) }
-            return@LaunchedEffect
+        if (card == null && frameUrl == null) return@LaunchedEffect
+        suspend fun resolve(url: String, asFrame: Boolean): PosterWash? {
+            val key = "${movie.id}|$fromFrame|$url"
+            val sameFile = backdrop.washFor
+                ?.takeIf { it.startsWith("${movie.id}|$fromFrame|") }
+                ?.substringAfterLast('|')
+                ?.stillFile()
+            val known = when {
+                backdrop.washFor == key -> backdrop.settled
+                sameFile != null && sameFile == url.stillFile() -> backdrop.settled
+                else -> null
+            }
+            return known ?: context.tvWashOf(url, frame = asFrame)
         }
-        val next = context.tvWashOf(url, frame = fromFrame && url != poster)?.also { wash ->
-            backdrop.washFor = key
+        fun commit(url: String, wash: PosterWash) {
+            backdrop.washFor = "${movie.id}|$fromFrame|$url"
             backdrop.settled = wash
-        } ?: return@LaunchedEffect
-        motion.glide(next)
+        }
+        val frameDeferred = frameUrl?.let { url -> async { resolve(url, true) } }
+        if (frameUrl != null && card != null) {
+            val pending = frameDeferred ?: return@LaunchedEffect
+            val cardWatch = launch {
+                val wash = resolve(card, card == catalog) ?: return@launch
+                if (!isActive || pending.isCompleted) return@launch
+                commit(card, wash)
+                motion.glide(wash, 420)
+            }
+            val frameWash = pending.await()
+            if (frameWash != null) {
+                cardWatch.cancel()
+                cardWatch.join()
+                commit(frameUrl, frameWash)
+                motion.glide(frameWash)
+            } else {
+                cardWatch.join()
+            }
+        } else {
+            val url = frameUrl ?: card ?: return@LaunchedEffect
+            val wash = frameDeferred?.await()
+                ?: resolve(url, fromFrame && url != poster)
+                ?: return@LaunchedEffect
+            commit(url, wash)
+            motion.glide(wash)
+        }
     }
     val shownIndex = if (autoFrames) {
         frame.coerceIn(0, (frames.size - 1).coerceAtLeast(0))
@@ -1302,8 +1335,10 @@ internal fun TvDetailPage(
     val frameRequest = remember(frameUrl) {
         frameUrl?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it) }
     }
+    val painted = motion.current()
+    SideEffect { backdrop.shown = painted }
     BoxWithConstraints(modifier.fillMaxSize()) {
-        TvMotionWash(motion)
+        TvWashFill(painted)
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
         val textW = (maxWidth * 0.50f - TvRailInset).coerceIn(240.dp, 560.dp)
@@ -1385,7 +1420,6 @@ internal fun TvDetailPage(
             onClose = onClose,
             backGuard = backGuard,
             spot = spot,
-            onMiss = { detailReady = true },
             trailerOn = trailerPage != null,
             onPlayTrailer = { clip: FranchiseTrailer ->
                 if (trailerPage == clip.url) {
@@ -1406,7 +1440,6 @@ internal fun TvDetailPage(
             onLoaded = { loaded ->
                 loadedStills = loaded.backdrops.filter { it.isNotBlank() }
                 detailBackdrop = loadedStills.firstOrNull()
-                detailReady = true
                 facts[movie.id] = HeroFacts(
                     runtime = loaded.runtimeMinutes,
                     logo = loaded.logoUrl?.takeIf { it.isNotBlank() } ?: movie.logoUrl,

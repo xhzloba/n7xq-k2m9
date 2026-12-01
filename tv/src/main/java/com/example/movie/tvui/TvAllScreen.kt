@@ -183,7 +183,6 @@ internal fun TvAllPage(
     val context = LocalContext.current
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val blur = settings.tvAllUltraBlur
-    val fromFrame = settings.plexBackdrop
     val motion = remember { TvWashMotion(ShelfWash) }
     val washes = remember { HashMap<String, PosterWash>() }
     val liveWash = motion.current()
@@ -193,11 +192,13 @@ internal fun TvAllPage(
     SideEffect {
         backdrop.posterHold = if (blur) liveWash else null
     }
-    LaunchedEffect(blur, fromFrame, posterTarget, movies.getOrNull(posterTarget)?.id) {
+    LaunchedEffect(blur, posterTarget, movies.getOrNull(posterTarget)?.id) {
         if (!blur) return@LaunchedEffect
         val item = movies.getOrNull(posterTarget) ?: return@LaunchedEffect
-        val url = item.washSource(fromFrame) ?: return@LaunchedEffect
-        val next = washes[url] ?: item.extractTvWash(context, fromFrame)?.also { washes[url] = it }
+        val url = item.posterUrl?.takeIf { it.isNotBlank() }
+            ?: item.backdropUrl?.takeIf { it.isNotBlank() }
+            ?: return@LaunchedEffect
+        val next = washes[url] ?: item.extractTvWash(context, false)?.also { washes[url] = it }
             ?: return@LaunchedEffect
         motion.glide(next, 760, EaseInOut)
     }

@@ -385,6 +385,9 @@ private fun TvShell(model: TvHomeViewModel) {
                 .align(Alignment.CenterStart)
                 .zIndex(4f),
         )
+        if (detailMovie == null) {
+            SideEffect { backdrop.shown = null }
+        }
         detailMovie?.let { movie ->
             TvDetailPage(
                 movie = movie,

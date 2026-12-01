@@ -48,6 +48,9 @@ internal class TvBackdrop {
 
     /** Цвет постера в полном списке. Деталка стартует с него и доезжает до кадра. */
     var posterHold: PosterWash? = null
+
+    /** Цвет, который деталка уже рисует. Следующий фильм в стеке стартует с него, не с главной. */
+    var shown: PosterWash? = null
 }
 
 internal class TvWashMotion(
@@ -92,6 +95,11 @@ internal class TvWashMotion(
 }
 
 private const val WashBufferWidth = 640
+
+private val tmdbSize = Regex("/t/p/(?:original|w\\d+)/")
+
+/** Цвет считается с w300. original на телеке качается секундами и часто не доезжает. */
+private fun String.washSample(): String = replace(tmdbSize, "/t/p/w300/")
 
 /** Тот же `drawPlexWash` в буфере 640px. Слой растягивается на экран, 4K кадр не считается. */
 @Composable
@@ -164,7 +172,7 @@ internal suspend fun Movie.extractTvWash(context: Context, fromBackdrop: Boolean
 internal suspend fun Context.tvWashOf(url: String, frame: Boolean): PosterWash? {
     val result = imageLoader.execute(
         ImageRequest.Builder(this)
-            .data(url)
+            .data(url.washSample())
             .allowHardware(false)
             .size(if (frame) 480 else 160, if (frame) 270 else 240)
             .scale(Scale.FIT)
