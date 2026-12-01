@@ -88,7 +88,6 @@ import com.example.movie.domain.model.Movie
 import com.example.movie.domain.model.MovieDetail
 import com.example.movie.domain.model.WatchCheck
 import com.example.movie.domain.model.toSaved
-import com.example.movie.presentation.common.BookmarkFilled
 import com.example.movie.presentation.common.BookmarkOutline
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.presentation.common.ImdbScore
@@ -777,6 +776,8 @@ private fun TvScoreBlend(percent: Int) {
 
 internal enum class TvRoundMark { Save, Trailer, Seen, Magnet }
 
+private val SavedGold = Color(0xFFE0A24A)
+
 internal class TvRoundAction(
     val label: String,
     val on: Boolean,
@@ -850,9 +851,11 @@ internal fun TvRoundButton(
     action: TvRoundAction,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val savedOn = action.mark == TvRoundMark.Save && action.on
     val ink = when {
         !action.enabled -> Color.White.copy(alpha = 0.28f)
         focused -> Color.Black
+        savedOn -> SavedGold
         else -> Color.White
     }
     val shape = RoundedCornerShape(percent = 50)
@@ -867,6 +870,7 @@ internal fun TvRoundButton(
                 when {
                     !action.enabled -> Color.White.copy(alpha = 0.06f)
                     focused -> Color.White
+                    savedOn -> SavedGold.copy(alpha = 0.22f)
                     action.on -> Color.White.copy(alpha = 0.24f)
                     else -> Color.White.copy(alpha = 0.14f)
                 },
@@ -883,7 +887,7 @@ internal fun TvRoundButton(
     ) {
         when (action.mark) {
             TvRoundMark.Save -> Icon(
-                imageVector = if (action.on) BookmarkFilled else BookmarkOutline,
+                imageVector = if (action.on) ShellIcons.saved else BookmarkOutline,
                 contentDescription = action.label,
                 tint = ink,
                 modifier = glyph,
