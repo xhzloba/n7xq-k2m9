@@ -21,6 +21,8 @@ private object DefaultUserSettings : UserSettingsRepository {
 
     override fun setTvAutoFrames(enabled: Boolean) = Unit
 
+    override fun setTvOriginalFrames(enabled: Boolean) = Unit
+
     override fun setPlexEdit(enabled: Boolean) = Unit
 
     override fun setHeroPosterColors(enabled: Boolean) = Unit

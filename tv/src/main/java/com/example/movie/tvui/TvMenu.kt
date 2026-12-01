@@ -193,6 +193,7 @@ internal fun TvSideMenu(
         view.post {
             closing = true
             open = false
+            onMenuFocus(false)
             onOpen(next)
         }
     }

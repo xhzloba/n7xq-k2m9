@@ -215,6 +215,7 @@ internal fun TvHomeScreen(
 
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val fromFrame = settings.plexBackdrop
+    val originalFrames = settings.tvOriginalFrames
     val motion = remember { TvWashMotion() }
     val cache = remember { HashMap<String, PosterWashCache>() }
     LaunchedEffect(visible, settled?.id, settled?.backdropUrl, settled?.posterUrl, fromFrame) {
@@ -291,8 +292,8 @@ internal fun TvHomeScreen(
         TvWashLayer(motion, backdrop, visible)
         val backdropW = maxWidth * 0.62f
         val backdropH = maxHeight * 0.72f
-        val backdropRequest = remember(frameUrl) {
-            frameUrl?.let { tvFrameRequest(context, it) }
+        val backdropRequest = remember(frameUrl, originalFrames) {
+            frameUrl?.let { tvFrameRequest(context, it, originalFrames) }
         }
         if (backdropRequest != null) {
             AsyncImage(
@@ -373,11 +374,31 @@ private const val TvAutoFrameMs = 10_000L
 private fun String.stillFile(): String =
     substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
 
-private fun tvFrameRequest(context: android.content.Context, url: String): ImageRequest {
-    val key = MemoryCache.Key(url)
+private val tmdbFrameSize = Regex("/t/p/(?:original|w\\d+)/")
+
+private fun String.frameSize(original: Boolean): String =
+    replace(tmdbFrameSize, if (original) "/t/p/original/" else "/t/p/w1280/")
+
+private fun tvFrameRequest(
+    context: android.content.Context,
+    url: String,
+    original: Boolean,
+): ImageRequest {
+    val full = url.frameSize(original)
+    val key = MemoryCache.Key(full)
+    val width: Int
+    val height: Int
+    if (original) {
+        val metrics = context.resources.displayMetrics
+        width = (metrics.widthPixels * 0.62f).toInt().coerceAtLeast(1)
+        height = (metrics.heightPixels * 0.72f).toInt().coerceAtLeast(1)
+    } else {
+        width = 1280
+        height = 720
+    }
     return ImageRequest.Builder(context)
-        .data(url)
-        .size(1280, 720)
+        .data(full)
+        .size(width, height)
         .scale(Scale.FILL)
         .memoryCacheKey(key)
         .placeholderMemoryCacheKey(key)
@@ -1008,6 +1029,23 @@ private fun TvRailRow(
                                 modifier = Modifier.size(28.dp),
                             )
                         }
+                        val fraction = rail.progress[item.id]
+                        if (fraction != null && fraction > 0f) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(Color.Black.copy(alpha = 0.45f)),
+                            )
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                                    .height(3.dp)
+                                    .background(Color.White),
+                            )
+                        }
                     }
                 }
                 item(key = "see-all") {
@@ -1106,6 +1144,7 @@ internal fun TvDetailPage(
     val context = LocalContext.current
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val fromFrame = settings.plexBackdrop
+    val originalFrames = settings.tvOriginalFrames
     val motion = remember(movie.id) {
         val leaving = backdrop.shown
         val held = if (posterFirst) backdrop.posterHold else null
@@ -1155,7 +1194,7 @@ internal fun TvDetailPage(
         trailerMedia = null
         trailerReady = false
     }
-    LaunchedEffect(visible, autoFrames, frames, frame, trailerPage) {
+    LaunchedEffect(visible, autoFrames, frames, frame, trailerPage, originalFrames) {
         if (!visible || !autoFrames || trailerPage != null || frames.size < 2) return@LaunchedEffect
         val current = frames.getOrNull(frame) ?: return@LaunchedEffect
         if (shownStills[current] == null) {
@@ -1168,7 +1207,7 @@ internal fun TvDetailPage(
             return@LaunchedEffect
         }
         val preload = launch {
-            runCatching { context.imageLoader.execute(tvFrameRequest(context, frames[next])) }
+            runCatching { context.imageLoader.execute(tvFrameRequest(context, frames[next], originalFrames)) }
         }
         delay(TvAutoFrameMs)
         withTimeoutOrNull(1_500) { preload.join() }
@@ -1332,8 +1371,8 @@ internal fun TvDetailPage(
     val frameUrl = frames.getOrNull(shownIndex)
         ?: shown.backdropUrl?.takeIf { it.isNotBlank() }
         ?: shown.posterUrl
-    val frameRequest = remember(frameUrl) {
-        frameUrl?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it) }
+    val frameRequest = remember(frameUrl, originalFrames) {
+        frameUrl?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it, originalFrames) }
     }
     val painted = motion.current()
     SideEffect { backdrop.shown = painted }
@@ -1353,8 +1392,8 @@ internal fun TvDetailPage(
                     .height(backdropH)
                     .cornerFade(),
             ) { url ->
-                val request = remember(url) {
-                    url?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it) }
+                val request = remember(url, originalFrames) {
+                    url?.takeIf { it.isNotBlank() }?.let { tvFrameRequest(context, it, originalFrames) }
                 }
                 if (request != null) {
                     AsyncImage(
@@ -1468,7 +1507,12 @@ internal fun TvDetailPage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TvWatchButton(button, wide = watch.wide, onClick = watch.onOpen)
+                            TvWatchButton(
+                                button,
+                                wide = watch.wide,
+                                resume = watch.resume,
+                                onClick = watch.onOpen,
+                            )
                             rounds.forEach { round ->
                                 TvRoundButton(round)
                             }

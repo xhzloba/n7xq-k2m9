@@ -6,6 +6,8 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -41,6 +43,8 @@ import com.example.movie.MovieApplication
 import com.example.movie.data.player.FrameCrop
 import com.example.movie.data.player.WatchKind
 import com.example.movie.data.player.WatchSubtitle
+import com.example.movie.domain.model.ResumeItem
+import com.example.movie.domain.model.toSaved
 import kotlin.math.max
 /**
  * ТВ-плеер как TvNativePlayerActivity у Lift: Media3 внутри приложения.
@@ -61,6 +65,12 @@ class TvPlayerActivity : ComponentActivity() {
     private var heightCap = 0
     private var audioIndex = 0
     private var scaleMode = TvScale.Fit
+    private var resume: ResumeStamp? = null
+    private val ticker = Handler(Looper.getMainLooper())
+    private val tick: Runnable = Runnable {
+        saveProgress()
+        ticker.postDelayed(tick, 5_000L)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,6 +87,26 @@ class TvPlayerActivity : ComponentActivity() {
         val audioName = intent.getStringExtra(EXTRA_AUDIO_NAME).orEmpty()
         val codec = intent.getStringExtra(EXTRA_CODEC).orEmpty()
         val logo = intent.getStringExtra(EXTRA_LOGO).orEmpty()
+        val movieId = intent.getStringExtra(EXTRA_MOVIE).orEmpty()
+        val franchiseId = intent.getIntExtra(EXTRA_FRANCHISE, 0)
+        val start = intent.getLongExtra(EXTRA_POSITION, 0L)
+        if (movieId.isNotBlank() && franchiseId > 0) {
+            resume = ResumeStamp(
+                movieId = movieId,
+                title = title,
+                posterUrl = intent.getStringExtra(EXTRA_POSTER)?.takeIf { it.isNotBlank() },
+                backdropUrl = intent.getStringExtra(EXTRA_BACKDROP)?.takeIf { it.isNotBlank() },
+                year = intent.getIntExtra(EXTRA_YEAR, -1).takeIf { it > 0 },
+                type = intent.getStringExtra(EXTRA_TYPE).orEmpty().ifBlank { "movie" },
+                logoUrl = logo.takeIf { it.isNotBlank() },
+                franchiseId = franchiseId,
+                kind = kind.ifBlank { "hls" },
+                codec = codec.ifBlank { "H264" },
+                quality = height,
+                audioIndex = audio,
+                audioName = audioName,
+            )
+        }
         preferredKind = kind.ifBlank { "hls" }
         preferredCodec = codec.ifBlank { "H264" }
         heightCap = height
@@ -147,8 +177,10 @@ class TvPlayerActivity : ComponentActivity() {
             }
         })
         built.setMediaItem(mediaItem(url, kind == "hls", TvPlaySession.subtitles))
+        if (start > 0L) built.seekTo(start)
         built.playWhenReady = true
         built.prepare()
+        if (resume != null) ticker.postDelayed(tick, 5_000L)
         chrome = TvPlayerChrome(
             root = root,
             player = { player },
@@ -204,14 +236,57 @@ class TvPlayerActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onPause() {
+        saveProgress()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        ticker.removeCallbacks(tick)
+        saveProgress()
         chrome?.release()
         chrome = null
         surface?.player = null
         player?.release()
         player = null
+        resume = null
         surface = null
         super.onDestroy()
+    }
+
+    private fun saveProgress() {
+        val stamp = resume ?: return
+        val exo = player ?: return
+        val duration = exo.duration
+        if (duration <= 0L || duration == C.TIME_UNSET) return
+        val queued = TvPlaySession.episodes
+        val current = queued.getOrNull(episodeAt)
+        val series = queued.size > 1 && current != null
+        val item = ResumeItem(
+            id = stamp.movieId,
+            title = stamp.title,
+            posterUrl = stamp.posterUrl,
+            backdropUrl = stamp.backdropUrl,
+            year = stamp.year,
+            type = stamp.type,
+            logoUrl = stamp.logoUrl,
+            franchiseId = stamp.franchiseId,
+            season = if (series) current?.season else null,
+            episode = if (series) current?.episode else null,
+            positionMs = exo.currentPosition.coerceAtLeast(0L),
+            durationMs = duration,
+            streamKind = stamp.kind,
+            codec = stamp.codec,
+            quality = stamp.quality,
+            audioIndex = stamp.audioIndex,
+            audioName = stamp.audioName,
+        )
+        val container = (application as MovieApplication).container
+        val finished = container.resume.record(item, container.userSettings.settings.value.watchedPercent, 1_000L)
+        if (finished) {
+            container.watched.add(item.toSaved())
+            container.favorites.remove(item.id)
+        }
     }
 
     private fun movieLogo(url: String): ImageView {
@@ -446,6 +521,13 @@ class TvPlayerActivity : ComponentActivity() {
         const val EXTRA_AUDIO = "audio"
         const val EXTRA_AUDIO_NAME = "audio_name"
         const val EXTRA_LOGO = "logo"
+        const val EXTRA_MOVIE = "movie"
+        const val EXTRA_POSTER = "poster"
+        const val EXTRA_BACKDROP = "backdrop"
+        const val EXTRA_YEAR = "year"
+        const val EXTRA_TYPE = "type"
+        const val EXTRA_FRANCHISE = "franchise"
+        const val EXTRA_POSITION = "position"
 
         fun qualityLabel(height: Int, codec: String): String = when {
             height >= 2000 -> "4K"
@@ -455,6 +537,22 @@ class TvPlayerActivity : ComponentActivity() {
         }
     }
 }
+
+private data class ResumeStamp(
+    val movieId: String,
+    val title: String,
+    val posterUrl: String?,
+    val backdropUrl: String?,
+    val year: Int?,
+    val type: String,
+    val logoUrl: String?,
+    val franchiseId: Int,
+    val kind: String,
+    val codec: String,
+    val quality: Int,
+    val audioIndex: Int,
+    val audioName: String,
+)
 
 @UnstableApi
 private val Av1OnChip = MediaCodecSelector { mime, secure, tunneling ->

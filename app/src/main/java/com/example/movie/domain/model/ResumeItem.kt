@@ -22,6 +22,14 @@ data class ResumeItem(
     val durationMs: Long = 0L,
     val updatedAt: Long = 0L,
     val marks: List<EpisodeProgress> = emptyList(),
+    val backdropUrl: String? = null,
+    /** hls или dash. Пусто — плеер берёт свой порядок. */
+    val streamKind: String = "",
+    val codec: String = "",
+    /** 0 — авто. */
+    val quality: Int = 0,
+    val audioIndex: Int = 0,
+    val audioName: String = "",
 ) {
     val fraction: Float
         get() = if (durationMs <= 0L) 0f else (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)

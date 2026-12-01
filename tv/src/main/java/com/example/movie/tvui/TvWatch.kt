@@ -74,6 +74,7 @@ import com.example.movie.data.player.WatchSubtitle
 import com.example.movie.data.player.fetchLiftWatch
 import com.example.movie.data.player.playlistHeights
 import com.example.movie.di.LocalAppContainer
+import com.example.movie.domain.model.ResumeItem
 import com.example.movie.presentation.detail.codecLabel
 import com.example.movie.presentation.detail.resumeWatchUrl
 import com.example.movie.ui.theme.CinemaMuted
@@ -86,9 +87,16 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
+internal class TvWatchResume(
+    val positionMs: Long,
+    val season: Int? = null,
+    val episode: Int? = null,
+)
+
 internal class TvWatchAction(
     val open: Boolean,
     val wide: Boolean = true,
+    val resume: TvWatchResume? = null,
     val onOpen: () -> Unit,
 )
 
@@ -98,6 +106,9 @@ internal fun TvWatchPlate(
     title: String,
     year: Int?,
     logoUrl: String? = null,
+    posterUrl: String? = null,
+    backdropUrl: String? = null,
+    type: String = "",
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -107,6 +118,9 @@ internal fun TvWatchPlate(
     var loading by remember(movieId) { mutableStateOf(true) }
     var failed by remember(movieId) { mutableStateOf(false) }
     var pageUrl by remember(movieId) { mutableStateOf<String?>(null) }
+    var franchiseId by remember(movieId) { mutableIntStateOf(0) }
+    val kept = remember(movieId) { container.resume.items.value.firstOrNull { it.id == movieId } }
+    var qualityReady by remember(movieId) { mutableStateOf(false) }
     var items by remember(movieId) { mutableStateOf<List<WatchManifest>>(emptyList()) }
     var queue by remember(movieId) { mutableStateOf<List<WatchEpisode>>(emptyList()) }
     var subtitles by remember(movieId) { mutableStateOf<List<WatchSubtitle>>(emptyList()) }
@@ -144,7 +158,8 @@ internal fun TvWatchPlate(
             loading = false
             return@LaunchedEffect
         }
-        val page = resumeWatchUrl(id, null, null)
+        franchiseId = id
+        val page = resumeWatchUrl(id, kept?.season, kept?.episode)
         val playback = withContext(Dispatchers.IO) { runCatching { fetchLiftWatch(page) }.getOrNull() }
         val manifests = playback?.stream?.manifests.orEmpty()
         if (manifests.isEmpty()) {
@@ -158,8 +173,21 @@ internal fun TvWatchPlate(
         subtitles = playback?.stream?.subtitles.orEmpty()
         voices = playback?.stream?.audioNames.orEmpty()
         voiceOrder = playback?.stream?.audioOrder.orEmpty()
-        voice = 0
-        pickedUrl = manifests.preferExternal().url
+        val savedVoice = kept?.audioName?.takeIf { it.isNotBlank() }
+        val byName = voices.indexOfFirst { it.equals(savedVoice, ignoreCase = true) }
+        val byOrder = voiceOrder.indexOf(kept?.audioIndex ?: -1)
+        voice = when {
+            byName >= 0 -> byName
+            byOrder >= 0 -> byOrder
+            else -> 0
+        }
+        val savedCodec = kept?.codec?.takeIf { it.isNotBlank() }
+        val restored = if (savedCodec == null) {
+            null
+        } else {
+            manifests.matching(kept?.streamKind?.ifBlank { "hls" } ?: "hls", savedCodec)
+        }
+        pickedUrl = (restored ?: manifests.preferExternal()).url
         loading = false
     }
     val picked = items.firstOrNull { it.url == pickedUrl } ?: items.firstOrNull()
@@ -170,7 +198,13 @@ internal fun TvWatchPlate(
         val url = picked?.url
         if (url == null) return@LaunchedEffect
         heightsLoading = true
-        heights = withContext(Dispatchers.IO) { playlistHeights(url) }
+        val loaded = withContext(Dispatchers.IO) { playlistHeights(url) }
+        heights = loaded
+        if (!qualityReady) {
+            val wanted = kept?.quality ?: 0
+            if (wanted > 0 && wanted in loaded) quality = wanted
+            qualityReady = true
+        }
         heightsLoading = false
     }
     val codecKey = items.joinToString { it.url }
@@ -217,7 +251,8 @@ internal fun TvWatchPlate(
             return@LaunchedEffect
         }
         delay(280)
-        val first = codecRequesters.firstOrNull() ?: return@LaunchedEffect
+        val index = items.indexOfFirst { it.url == pickedUrl }.coerceAtLeast(0)
+        val first = codecRequesters.getOrNull(index) ?: return@LaunchedEffect
         repeat(12) {
             if (runCatching { first.requestFocus() }.getOrNull() == true) {
                 holding = false
@@ -244,22 +279,25 @@ internal fun TvWatchPlate(
         val at = queued.indexOfFirst { ep -> ep.manifests.any { it.url == manifest.url } }.coerceAtLeast(0)
         val opening = queued.getOrNull(at)?.subtitles?.takeIf { it.isNotEmpty() } ?: subtitles
         TvPlaySession.publish(queued, at, opening)
-        val intent = Intent(context, TvPlayerActivity::class.java)
-            .putExtra(TvPlayerActivity.EXTRA_URL, manifest.url)
-            .putExtra(
-                TvPlayerActivity.EXTRA_KIND,
-                if (manifest.kind == WatchKind.Hls) "hls" else "dash",
+        val position = container.resume.items.value.firstOrNull { it.id == movieId }?.positionMs ?: 0L
+        runCatching {
+            context.openTvPlayer(
+                manifest = manifest,
+                title = title,
+                page = page,
+                quality = quality,
+                audioIndex = pickedIndex,
+                audioName = voices.getOrNull(pickedVoice).orEmpty(),
+                logoUrl = logoUrl,
+                positionMs = position,
+                movieId = movieId,
+                posterUrl = posterUrl,
+                backdropUrl = backdropUrl,
+                year = year,
+                type = type,
+                franchiseId = franchiseId,
             )
-            .putExtra(TvPlayerActivity.EXTRA_CODEC, manifest.codec.name)
-            .putExtra(TvPlayerActivity.EXTRA_TITLE, title)
-            .putExtra(TvPlayerActivity.EXTRA_PAGE, page)
-            .putExtra(TvPlayerActivity.EXTRA_HEIGHT, quality ?: 0)
-            .putExtra(TvPlayerActivity.EXTRA_AUDIO, pickedIndex)
-            .putExtra(TvPlayerActivity.EXTRA_AUDIO_NAME, voices.getOrNull(pickedVoice).orEmpty())
-            .putExtra(TvPlayerActivity.EXTRA_LOGO, logoUrl.orEmpty())
-        if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
-            .onFailure { note = failedText }
+        }.onFailure { note = failedText }
     }
     fun launch(player: StreamPlayer) {
         if (!armed() || opening) return
@@ -801,6 +839,96 @@ private fun PlayerPick(
 }
 
 private fun heightLabel(height: Int): String = if (height >= 2160) "4K" else "${height}p"
+
+internal fun android.content.Context.openTvPlayer(
+    manifest: WatchManifest,
+    title: String,
+    page: String,
+    quality: Int?,
+    audioIndex: Int,
+    audioName: String,
+    logoUrl: String?,
+    positionMs: Long,
+    movieId: String,
+    posterUrl: String?,
+    backdropUrl: String?,
+    year: Int?,
+    type: String,
+    franchiseId: Int,
+) {
+    val intent = Intent(this, TvPlayerActivity::class.java)
+        .putExtra(TvPlayerActivity.EXTRA_URL, manifest.url)
+        .putExtra(
+            TvPlayerActivity.EXTRA_KIND,
+            if (manifest.kind == WatchKind.Hls) "hls" else "dash",
+        )
+        .putExtra(TvPlayerActivity.EXTRA_CODEC, manifest.codec.name)
+        .putExtra(TvPlayerActivity.EXTRA_TITLE, title)
+        .putExtra(TvPlayerActivity.EXTRA_PAGE, page)
+        .putExtra(TvPlayerActivity.EXTRA_HEIGHT, quality ?: 0)
+        .putExtra(TvPlayerActivity.EXTRA_AUDIO, audioIndex)
+        .putExtra(TvPlayerActivity.EXTRA_AUDIO_NAME, audioName)
+        .putExtra(TvPlayerActivity.EXTRA_LOGO, logoUrl.orEmpty())
+        .putExtra(TvPlayerActivity.EXTRA_MOVIE, movieId)
+        .putExtra(TvPlayerActivity.EXTRA_POSTER, posterUrl.orEmpty())
+        .putExtra(TvPlayerActivity.EXTRA_BACKDROP, backdropUrl.orEmpty())
+        .putExtra(TvPlayerActivity.EXTRA_YEAR, year ?: -1)
+        .putExtra(TvPlayerActivity.EXTRA_TYPE, type)
+        .putExtra(TvPlayerActivity.EXTRA_FRANCHISE, franchiseId)
+        .putExtra(TvPlayerActivity.EXTRA_POSITION, positionMs)
+    if (this !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    startActivity(intent)
+}
+
+internal suspend fun android.content.Context.playTvResume(item: ResumeItem): Boolean {
+    if (item.franchiseId <= 0) return false
+    val page = resumeWatchUrl(item.franchiseId, item.season, item.episode)
+    val playback = withContext(Dispatchers.IO) { runCatching { fetchLiftWatch(page) }.getOrNull() } ?: return false
+    val manifests = playback.stream.manifests
+    if (manifests.isEmpty()) return false
+    val savedCodec = item.codec.takeIf { it.isNotBlank() }
+    val manifest = if (savedCodec == null) {
+        manifests.preferExternal()
+    } else {
+        manifests.matching(item.streamKind.ifBlank { "hls" }, savedCodec) ?: manifests.preferExternal()
+    }
+    val queued = playback.episodes.map { it.queued() }
+    val at = queued.indexOfFirst { episode ->
+        if (item.season != null && item.episode != null) {
+            episode.season == item.season && episode.episode == item.episode
+        } else {
+            episode.manifests.any { it.url == manifest.url }
+        }
+    }.coerceAtLeast(0)
+    val opening = queued.getOrNull(at)?.subtitles?.takeIf { it.isNotEmpty() } ?: playback.stream.subtitles
+    TvPlaySession.publish(queued, at, opening)
+    val names = playback.stream.audioNames
+    val order = playback.stream.audioOrder
+    val byName = names.indexOfFirst { it.equals(item.audioName, ignoreCase = true) }
+    val byOrder = order.indexOf(item.audioIndex)
+    val voice = when {
+        byName >= 0 -> byName
+        byOrder >= 0 -> byOrder
+        else -> 0
+    }
+    openTvPlayer(
+        manifest = manifest,
+        title = item.title,
+        page = page,
+        quality = item.quality.takeIf { it > 0 },
+        audioIndex = order.getOrNull(voice) ?: item.audioIndex,
+        audioName = names.getOrNull(voice).orEmpty().ifBlank { item.audioName },
+        logoUrl = item.logoUrl,
+        positionMs = item.positionMs,
+        movieId = item.id,
+        posterUrl = item.posterUrl,
+        backdropUrl = item.backdropUrl,
+        year = item.year,
+        type = item.type,
+        franchiseId = item.franchiseId,
+    )
+    return true
+}
 
 private fun List<WatchManifest>.preferExternal(): WatchManifest =
     firstOrNull { it.kind == WatchKind.Hls }

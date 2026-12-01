@@ -246,6 +246,7 @@
     <string name="notice_folder_add">Добавлено в «%1$s»</string>
     <string name="notice_folder_remove">Убрано из «%1$s»</string>
     <string name="notice_tv_saved">Добавлено в избранное</string>
+    <string name="notice_tv_removed">Убрано из избранного</string>
     <string name="notice_favorite_movie">Фильм добавлен в «Буду смотреть»</string>
     <string name="notice_favorite_series">Сериал добавлен в «Буду смотреть»</string>
     <string name="notice_favorite_movie_off">Фильм убран из «Буду смотреть»</string>
@@ -560,6 +561,8 @@
     <string name="settings_plex_backdrop_hint">Цвета считаются по текущему backdrop и перетекают, когда кадр меняется — сам или свайпом. Выключено — по постеру, одни на весь фильм.</string>
     <string name="settings_tv_auto_frames">Автокадры</string>
     <string name="settings_tv_auto_frames_hint">В карточке backdrop меняется каждые 10 секунд. Выключено — остаётся один кадр.</string>
+    <string name="settings_tv_original_frames">Оригинал кадров</string>
+    <string name="settings_tv_original_frames_hint">Backdrop в слайдере и в карточке грузится в original. Выключено — w1280.</string>
     <string name="settings_tv_all_ultrablur">UltraBlur в полном списке</string>
     <string name="settings_tv_all_ultrablur_hint">Заливка четырьмя цветами с постера в фокусе. Выключено — ровный фон.</string>
     <string name="settings_player_logo">Логотип в плеере</string>

@@ -9,6 +9,8 @@ import com.example.movie.di.AppContainer
 import com.example.movie.domain.model.CatalogQuery
 import com.example.movie.domain.model.GenreRails
 import com.example.movie.domain.model.Movie
+import com.example.movie.domain.model.ResumeItem
+import com.example.movie.domain.model.toMovie
 import com.example.movie.presentation.home.HomeRails
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -19,6 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+internal const val TvContinueRail = "continue"
+
 internal data class TvRail(
     val id: String,
     @StringRes val titleRes: Int,
@@ -26,7 +30,10 @@ internal data class TvRail(
     val movies: List<Movie> = emptyList(),
     val ready: Boolean = false,
     val failed: Boolean = false,
+    val progress: Map<String, Float> = emptyMap(),
 )
+
+internal fun ResumeItem.asTvMovie(): Movie = toMovie().copy(backdropUrl = backdropUrl)
 
 internal class TvHomeViewModel(
     private val container: AppContainer,

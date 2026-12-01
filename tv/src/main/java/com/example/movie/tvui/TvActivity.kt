@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import com.example.movie.domain.model.Movie
 import com.example.movie.domain.model.toMovie
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -69,6 +70,7 @@ import com.example.movie.presentation.tv.LocalTelevision
 import com.example.movie.presentation.tv.TelevisionProvider
 import com.example.movie.ui.theme.MovieTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal class TvPosterTarget {
     var requester: FocusRequester? = null
@@ -114,6 +116,22 @@ private fun TvShell(model: TvHomeViewModel) {
     val container = LocalAppContainer.current
     val catalogModel: TvCatalogViewModel = viewModel(factory = TvCatalogViewModel.factory(container))
     val rails by model.rails.collectAsStateWithLifecycle()
+    val resume by container.resume.items.collectAsStateWithLifecycle()
+    val homeRails = remember(rails, resume) {
+        if (resume.isEmpty()) {
+            rails
+        } else {
+            listOf(
+                TvRail(
+                    id = TvContinueRail,
+                    titleRes = com.example.movie.R.string.section_continue,
+                    movies = resume.map { it.asTvMovie() },
+                    ready = true,
+                    progress = resume.associate { it.id to it.fraction },
+                ),
+            ) + rails
+        }
+    }
     val catalogRails by catalogModel.rails.collectAsStateWithLifecycle()
     val saved by container.favorites.items.collectAsStateWithLifecycle()
     val savedRails = remember(saved) {
@@ -127,11 +145,14 @@ private fun TvShell(model: TvHomeViewModel) {
         )
     }
     var place by rememberSaveable { mutableStateOf(TvPlace.Home) }
+    var under by rememberSaveable { mutableStateOf(TvPlace.Home) }
     var menuFocused by remember { mutableStateOf(false) }
     var browsing by remember { mutableStateOf(false) }
     val menuFocus = remember { List(TvSlotCount) { FocusRequester() } }
     val posterTarget = remember { TvPosterTarget() }
-    var homeRail by rememberSaveable { mutableStateOf("popular") }
+    var homeRail by remember {
+        mutableStateOf(if (resume.isNotEmpty()) TvContinueRail else "popular")
+    }
     val homePicks = remember { mutableStateMapOf<String, Int>() }
     var homeReset by remember { mutableIntStateOf(0) }
     val catalogRail = remember { mutableStateMapOf<String, String>() }
@@ -147,8 +168,25 @@ private fun TvShell(model: TvHomeViewModel) {
     val detailMovie = detailStack.lastOrNull()
     var watching by remember { mutableStateOf(false) }
     val backdrop = remember { TvBackdrop() }
-    val kind = place.kind
+    SideEffect {
+        if (place != TvPlace.Settings) under = place
+    }
+    val shown = if (place == TvPlace.Settings) under else place
+    val kind = shown.kind
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val watchError = stringResource(com.example.movie.R.string.tv_watch_error)
+    var openingResume by remember { mutableStateOf(false) }
+    fun playResume(movie: Movie) {
+        if (openingResume) return
+        val item = container.resume.items.value.firstOrNull { it.id == movie.id } ?: return
+        openingResume = true
+        scope.launch {
+            val ok = runCatching { context.playTvResume(item) }.getOrDefault(false)
+            openingResume = false
+            if (!ok) Toast.makeText(context, watchError, Toast.LENGTH_SHORT).show()
+        }
+    }
     val exitHint = stringResource(com.example.movie.R.string.exit_press_again)
     val backGuard = remember { longArrayOf(0L) }
     val exitArmed = remember { longArrayOf(0L) }
@@ -183,6 +221,10 @@ private fun TvShell(model: TvHomeViewModel) {
         backGuard[0] = now
         when {
             menuFocused -> Unit
+            place == TvPlace.Settings -> {
+                place = under
+                reach++
+            }
             detailMovie != null -> closeDetail()
             shelf != null -> closeShelf()
             now - exitArmed[0] < 2_000L -> {
@@ -229,12 +271,12 @@ private fun TvShell(model: TvHomeViewModel) {
             .background(ComposeColor.Black),
     ) {
         TvHomeScreen(
-            rails = rails,
+            rails = homeRails,
             activeId = homeRail,
             onActiveId = { homeRail = it },
             picks = homePicks,
             reset = homeReset,
-            visible = place == TvPlace.Home,
+            visible = shown == TvPlace.Home,
             posterTarget = posterTarget,
             menuFocus = anchor,
             menuFocused = menuFocused,
@@ -245,12 +287,14 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelfIndex = 0
                 shelf = it
             },
-            onOpenMovie = showDetail,
-            hold = shelf != null || detailMovie != null,
+            onOpenMovie = { movie ->
+                if (homeRail == TvContinueRail) playResume(movie) else showDetail(movie)
+            },
+            hold = shelf != null || detailMovie != null || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(if (place == TvPlace.Home) 1f else 0f),
+                .zIndex(if (shown == TvPlace.Home) 1f else 0f),
         )
         TvHomeScreen(
             rails = catalogRails,
@@ -270,7 +314,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = shelf != null || detailMovie != null,
+            hold = shelf != null || detailMovie != null || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -288,7 +332,7 @@ private fun TvShell(model: TvHomeViewModel) {
             onActiveId = {},
             picks = savedPicks,
             reset = 0,
-            visible = place == TvPlace.Favorites && !savedEmpty,
+            visible = shown == TvPlace.Favorites && !savedEmpty,
             posterTarget = posterTarget,
             menuFocus = anchor,
             menuFocused = menuFocused,
@@ -300,13 +344,13 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = shelf != null || detailMovie != null,
+            hold = shelf != null || detailMovie != null || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(if (place == TvPlace.Favorites) 1f else 0f),
+                .zIndex(if (shown == TvPlace.Favorites) 1f else 0f),
         )
-        if (place == TvPlace.Favorites && savedEmpty && detailMovie == null && shelf == null) {
+        if (shown == TvPlace.Favorites && savedEmpty && detailMovie == null && shelf == null) {
             TvSavedEmpty(
                 onReachMenu = { reach++ },
                 posterTarget = posterTarget,
@@ -316,20 +360,12 @@ private fun TvShell(model: TvHomeViewModel) {
                     .zIndex(2f),
             )
         }
-        when (place) {
-            TvPlace.Settings -> TvSettingsScreen(
-                menuFocus = anchor,
-                posterTarget = posterTarget,
-                onReachMenu = { reach++ },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(2f),
-            )
+        when (shown) {
             TvPlace.Search -> TvSearchScreen(
                 menuFocus = anchor,
                 posterTarget = posterTarget,
                 menuFocused = menuFocused,
-                hold = detailMovie != null,
+                hold = detailMovie != null || place == TvPlace.Settings,
                 onReachMenu = { reach++ },
                 onOpenMovie = showDetail,
                 modifier = Modifier
@@ -337,14 +373,25 @@ private fun TvShell(model: TvHomeViewModel) {
                     .zIndex(2f),
             )
             TvPlace.Kinopoisk -> TvPlainPage(
-                title = stringResource(place.label),
+                title = stringResource(shown.label),
                 onReachMenu = { reach++ },
                 posterTarget = posterTarget,
+                live = place != TvPlace.Settings,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(2f),
             )
             else -> Unit
+        }
+        if (place == TvPlace.Settings && !menuFocused) {
+            TvSettingsScreen(
+                menuFocused = menuFocused,
+                posterTarget = posterTarget,
+                onReachMenu = { reach++ },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(3f),
+            )
         }
         shelf?.let { rail ->
             TvAllPage(
@@ -353,7 +400,9 @@ private fun TvShell(model: TvHomeViewModel) {
                 returning = returning,
                 posterTarget = shelfIndex,
                 onPosterTarget = { shelfIndex = it },
-                onOpen = showDetail,
+                onOpen = { movie ->
+                    if (rail.id == TvContinueRail) playResume(movie) else showDetail(movie)
+                },
                 onReachMenu = { reach++ },
                 onClose = closeShelf,
                 backGuard = backGuard,
@@ -415,10 +464,12 @@ private fun TvPlainPage(
     title: String,
     onReachMenu: () -> Unit,
     posterTarget: TvPosterTarget,
+    live: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val focus = remember { FocusRequester() }
     SideEffect {
+        if (!live) return@SideEffect
         posterTarget.requester = focus
         posterTarget.poster = focus
     }
@@ -435,6 +486,7 @@ private fun TvPlainPage(
                 true
             }
             .focusProperties {
+                canFocus = live
                 left = FocusRequester.Cancel
                 up = FocusRequester.Cancel
                 down = FocusRequester.Cancel

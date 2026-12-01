@@ -66,6 +66,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -77,7 +78,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.widget.Toast
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.movie.R
@@ -87,6 +87,7 @@ import com.example.movie.domain.model.FranchiseTrailer
 import com.example.movie.domain.model.Movie
 import com.example.movie.domain.model.MovieDetail
 import com.example.movie.domain.model.WatchCheck
+import com.example.movie.domain.model.resumeClock
 import com.example.movie.domain.model.toSaved
 import com.example.movie.presentation.common.BookmarkOutline
 import com.example.movie.presentation.shell.ShellIcons
@@ -202,7 +203,15 @@ internal fun TvDetailColumn(
     val similarLead = remember { FocusRequester() }
     val sequelLead = remember { FocusRequester() }
     val context = LocalContext.current
+    fun favoriteNotice(added: Boolean) {
+        val text = context.getString(if (added) R.string.notice_tv_saved else R.string.notice_tv_removed)
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
     val savedIds by container.favorites.ids.collectAsStateWithLifecycle()
+    val resumeItems by container.resume.items.collectAsStateWithLifecycle()
+    val continued = resumeItems.firstOrNull { it.id == movie.id }?.let { item ->
+        TvWatchResume(item.positionMs, item.season, item.episode)
+    }
     val watchedIds by container.watched.ids.collectAsStateWithLifecycle()
     val clips = loaded?.franchise?.trailers.orEmpty()
     var reading by remember(movie.id) { mutableStateOf(false) }
@@ -522,6 +531,7 @@ internal fun TvDetailColumn(
             TvWatchAction(
                 open = online,
                 wide = section != 0 || action == 0,
+                resume = continued,
                 onOpen = {
                     onStopTrailer()
                     torrents = false
@@ -543,13 +553,10 @@ internal fun TvDetailColumn(
                                 ?: loaded?.backdrops?.firstOrNull { it.isNotBlank() }
                             container.favorites.toggle(movie.toSaved().copy(backdropUrl = still))
                             container.watched.remove(movie.id)
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.notice_tv_saved),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            favoriteNotice(true)
                         } else {
                             container.favorites.remove(movie.id)
+                            favoriteNotice(false)
                         }
                     },
                 ),
@@ -709,10 +716,14 @@ internal fun TvDetailColumn(
         }
         if (visible && online) {
             TvWatchPlate(
-                movie.id,
-                movie.title,
-                movie.year,
-                loaded?.logoUrl?.takeIf { it.isNotBlank() } ?: movie.logoUrl,
+                movieId = movie.id,
+                title = movie.title,
+                year = movie.year,
+                logoUrl = loaded?.logoUrl?.takeIf { it.isNotBlank() } ?: movie.logoUrl,
+                posterUrl = movie.posterUrl,
+                backdropUrl = loaded?.backdrops?.firstOrNull { it.isNotBlank() }
+                    ?: movie.backdropUrl,
+                type = movie.type,
             ) {
                 runCatching { watch.requestFocus() }
                 online = false
@@ -806,8 +817,22 @@ private val WatchMark: ImageVector = ImageVector.Builder(
 internal fun TvWatchButton(
     modifier: Modifier = Modifier,
     wide: Boolean = true,
+    resume: TvWatchResume? = null,
     onClick: () -> Unit = {},
 ) {
+    val label = if (resume == null) {
+        stringResource(R.string.watch_now)
+    } else {
+        val clock = resumeClock(resume.positionMs)
+        val season = resume.season
+        val episode = resume.episode
+        if (season != null && episode != null) {
+            stringResource(R.string.watch_resume) + " · " +
+                stringResource(R.string.player_episode, season, episode) + " · " + clock
+        } else {
+            stringResource(R.string.watch_resume) + " · " + clock
+        }
+    }
     val shape = RoundedCornerShape(percent = 50)
     val ink = if (wide) Color.Black else Color.White
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
@@ -826,15 +851,15 @@ internal fun TvWatchButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = WatchMark,
-            contentDescription = stringResource(R.string.watch_now),
+            imageVector = if (resume == null) WatchMark else ShellIcons.history,
+            contentDescription = label,
             tint = ink,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(if (resume == null) 18.dp else 16.dp),
         )
         if (wide) {
             Spacer(Modifier.width(6.dp))
             Text(
-                text = stringResource(R.string.watch_now),
+                text = label,
                 color = ink,
                 fontSize = 12.sp,
                 lineHeight = 14.sp,
