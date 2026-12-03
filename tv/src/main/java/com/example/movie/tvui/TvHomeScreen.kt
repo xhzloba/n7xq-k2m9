@@ -432,11 +432,18 @@ private fun TvSoftFrame(
     hold: Any? = null,
     carry: Boolean = true,
     cover: Boolean = true,
+    cached: Boolean = false,
     modifier: Modifier = Modifier,
     onSuccess: (String) -> Unit = {},
     onError: (String) -> Unit = {},
 ) {
-    var under by remember(hold) { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val cachedUrl = remember(hold) {
+        if (!cached) return@remember null
+        val key = requestOf(url).memoryCacheKey ?: return@remember null
+        if (context.imageLoader.memoryCache?.get(key) != null) url else null
+    }
+    var under by remember(hold) { mutableStateOf(cachedUrl) }
     var underCarry by remember(hold) { mutableStateOf(true) }
     var incoming by remember(hold) { mutableStateOf<String?>(null) }
     var armed by remember(hold) { mutableStateOf<String?>(null) }
@@ -1519,6 +1526,7 @@ internal fun TvDetailPage(
                 url = still,
                 requestKey = originalFrames,
                 hold = movie.id,
+                cached = true,
                 requestOf = { tvFrameRequest(context, it, originalFrames) },
                 onSuccess = { shownStills[it] = true },
                 onError = { shownStills[it] = false },
