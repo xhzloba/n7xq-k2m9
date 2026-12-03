@@ -3,6 +3,7 @@ package com.example.movie.tvui
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
@@ -42,6 +43,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.focus.focusProperties
@@ -79,6 +81,9 @@ internal class TvPosterTarget {
 class TvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { view -> view.remove() }
+        }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -101,7 +106,17 @@ class TvActivity : ComponentActivity() {
                     ) {
                     MovieTheme {
                         val model: TvHomeViewModel = viewModel(factory = TvHomeViewModel.factory(container))
-                        TvShell(model)
+                        val rails by model.rails.collectAsStateWithLifecycle()
+                        val homeReady = rails.any { it.id == "popular" && it.ready }
+                        var splash by rememberSaveable { mutableStateOf(true) }
+                        Box(Modifier.fillMaxSize()) {
+                            TvShell(model, covered = splash)
+                            if (splash) {
+                                TvSplashGate {
+                                    TvSplash(ready = homeReady, onFinished = { splash = false })
+                                }
+                            }
+                        }
                     }
                     }
                 }
@@ -111,7 +126,7 @@ class TvActivity : ComponentActivity() {
 }
 
 @Composable
-private fun TvShell(model: TvHomeViewModel) {
+private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
     val container = LocalAppContainer.current
     val catalogModel: TvCatalogViewModel = viewModel(factory = TvCatalogViewModel.factory(container))
     val rails by model.rails.collectAsStateWithLifecycle()
@@ -288,7 +303,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = shelf != null || detailMovie != null || place == TvPlace.Settings,
+            hold = covered || shelf != null || detailMovie != null || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -312,7 +327,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = shelf != null || detailMovie != null || place == TvPlace.Settings,
+            hold = covered || shelf != null || detailMovie != null || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -343,7 +358,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = shelf != null || detailMovie != null || place == TvPlace.Settings,
+            hold = covered || shelf != null || detailMovie != null || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -367,7 +382,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = shelf != null || detailMovie != null || place == TvPlace.Settings,
+            hold = covered || shelf != null || detailMovie != null || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -404,7 +419,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 menuFocus = anchor,
                 posterTarget = posterTarget,
                 menuFocused = menuFocused,
-                hold = detailMovie != null || place == TvPlace.Settings,
+                hold = covered || detailMovie != null || place == TvPlace.Settings,
                 onReachMenu = { reach++ },
                 onOpenMovie = showDetail,
                 modifier = Modifier
@@ -422,7 +437,7 @@ private fun TvShell(model: TvHomeViewModel) {
             )
             else -> Unit
         }
-        if (place == TvPlace.Settings && !menuFocused) {
+        if (place == TvPlace.Settings && !menuFocused && !covered) {
             TvSettingsScreen(
                 menuFocused = menuFocused,
                 posterTarget = posterTarget,
@@ -443,7 +458,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 onReachMenu = { reach++ },
                 onClose = closeShelf,
                 backGuard = backGuard,
-                hold = detailMovie != null,
+                hold = covered || detailMovie != null,
                 backdrop = backdrop,
                 modifier = Modifier
                     .fillMaxSize()
@@ -495,6 +510,34 @@ private fun TvShell(model: TvHomeViewModel) {
                     .zIndex(if (watching) 6f else 3.5f),
             )
         }
+    }
+}
+
+@Composable
+private fun TvSplashGate(content: @Composable () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        repeat(8) {
+            if (runCatching { focus.requestFocus() }.getOrNull() != false) return@LaunchedEffect
+            delay(32)
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(20f)
+            .focusRequester(focus)
+            .onPreviewKeyEvent { true }
+            .onKeyEvent { true }
+            .focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                up = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+            }
+            .focusable(),
+    ) {
+        content()
     }
 }
 
