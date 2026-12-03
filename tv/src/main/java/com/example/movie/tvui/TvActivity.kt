@@ -71,6 +71,8 @@ import com.example.movie.presentation.tv.LocalPlayerTurn
 import com.example.movie.presentation.tv.LocalTelevision
 import com.example.movie.presentation.tv.TelevisionProvider
 import com.example.movie.ui.theme.MovieTheme
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 
 internal class TvPosterTarget {
@@ -510,7 +512,40 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                     .zIndex(if (watching) 6f else 3.5f),
             )
         }
+        if (!watching) {
+            TvCornerClock(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .zIndex(5f)
+                    .padding(top = 22.dp, end = 28.dp),
+            )
+        }
     }
+}
+
+private val TvClockFormat = DateTimeFormatter.ofPattern("HH:mm")
+private val TvClockShape = RoundedCornerShape(percent = 50)
+
+@Composable
+private fun TvCornerClock(modifier: Modifier = Modifier) {
+    var text by remember { mutableStateOf(LocalTime.now().format(TvClockFormat)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            text = LocalTime.now().format(TvClockFormat)
+            delay((1_000L - now % 1_000L).coerceAtLeast(200L))
+        }
+    }
+    Text(
+        text = text,
+        color = ComposeColor.White,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = modifier
+            .focusProperties { canFocus = false }
+            .background(ComposeColor.Black.copy(alpha = 0.46f), TvClockShape)
+            .padding(horizontal = 11.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
