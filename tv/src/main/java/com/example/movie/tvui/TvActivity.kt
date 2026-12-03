@@ -33,7 +33,6 @@ import androidx.compose.runtime.mutableStateOf
 import com.example.movie.domain.model.Movie
 import com.example.movie.domain.model.toMovie
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -71,7 +70,6 @@ import com.example.movie.presentation.tv.LocalTelevision
 import com.example.movie.presentation.tv.TelevisionProvider
 import com.example.movie.ui.theme.MovieTheme
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 internal class TvPosterTarget {
     var requester: FocusRequester? = null
@@ -187,19 +185,6 @@ private fun TvShell(model: TvHomeViewModel) {
     val shown = if (place == TvPlace.Settings) under else place
     val kind = shown.kind
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val watchError = stringResource(com.example.movie.R.string.tv_watch_error)
-    var openingResume by remember { mutableStateOf(false) }
-    fun playResume(movie: Movie) {
-        if (openingResume) return
-        val item = container.resume.items.value.firstOrNull { it.id == movie.id } ?: return
-        openingResume = true
-        scope.launch {
-            val ok = runCatching { context.playTvResume(item) }.getOrDefault(false)
-            openingResume = false
-            if (!ok) Toast.makeText(context, watchError, Toast.LENGTH_SHORT).show()
-        }
-    }
     val exitHint = stringResource(com.example.movie.R.string.exit_press_again)
     val backGuard = remember { longArrayOf(0L) }
     val exitArmed = remember { longArrayOf(0L) }
@@ -302,9 +287,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 shelfIndex = 0
                 shelf = it
             },
-            onOpenMovie = { movie ->
-                if (homeRail == TvContinueRail) playResume(movie) else showDetail(movie)
-            },
+            onOpenMovie = showDetail,
             hold = shelf != null || detailMovie != null || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
@@ -456,9 +439,7 @@ private fun TvShell(model: TvHomeViewModel) {
                 returning = returning,
                 posterTarget = shelfIndex,
                 onPosterTarget = { shelfIndex = it },
-                onOpen = { movie ->
-                    if (rail.id == TvContinueRail) playResume(movie) else showDetail(movie)
-                },
+                onOpen = showDetail,
                 onReachMenu = { reach++ },
                 onClose = closeShelf,
                 backGuard = backGuard,
@@ -486,6 +467,8 @@ private fun TvShell(model: TvHomeViewModel) {
             onDismiss = { returning++ },
             onMenuFocus = { menuFocused = it },
             backdrop = backdrop,
+            savedFilled = saved.isNotEmpty(),
+            watchedFilled = watched.isNotEmpty(),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .zIndex(4f),

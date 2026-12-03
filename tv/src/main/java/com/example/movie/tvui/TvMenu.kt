@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.example.movie.R
+import com.example.movie.presentation.common.BookmarkOutline
 import com.example.movie.presentation.shell.ShellIcons
 import com.example.movie.ui.theme.PosterShape
 import kotlinx.coroutines.delay
@@ -176,6 +179,8 @@ internal fun TvSideMenu(
     onDismiss: () -> Unit,
     onMenuFocus: (Boolean) -> Unit,
     backdrop: TvBackdrop,
+    savedFilled: Boolean,
+    watchedFilled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -271,9 +276,11 @@ internal fun TvSideMenu(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 TvSlot.entries.forEachIndexed { index, slot ->
+                    val filled = slot.filled(savedFilled, watchedFilled)
                     SlotIcon(
                         slot = slot,
                         lit = slot.owns(current),
+                        filled = filled,
                         size = well,
                         icon = iconSize,
                         focus = focus[index],
@@ -304,6 +311,7 @@ internal fun TvSideMenu(
                             val index = slot.ordinal
                             SideRow(
                                 slot = slot,
+                                filled = slot.filled(savedFilled, watchedFilled),
                                 index = index,
                                 current = current,
                                 open = open,
@@ -426,6 +434,7 @@ private fun BandTitle(@StringRes title: Int) {
 @Composable
 private fun SideRow(
     slot: TvSlot,
+    filled: Boolean,
     index: Int,
     current: TvPlace,
     open: Boolean,
@@ -439,12 +448,7 @@ private fun SideRow(
     var focused by remember(slot) { mutableStateOf(false) }
     val view = LocalView.current
     val ink = if (focused) Color(0xFF141414) else Color.White
-    val glyph = when {
-        slot == TvSlot.Watched -> slot.color
-        focused -> ink
-        slot.owns(current) -> slot.color
-        else -> IdleInk
-    }
+    val glyph = menuTint(slot, filled, focused, slot.owns(current))
     val openKind = {
         val picked = Kinds.indexOf(current).coerceAtLeast(0)
         runCatching { kindFocus[picked].requestFocus() }
@@ -500,7 +504,7 @@ private fun SideRow(
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SlotGlyph(slot, glyph, 18.dp)
+        SlotGlyph(slot, slot.menuIcon(filled), glyph, 18.dp)
         Spacer(Modifier.width(10.dp))
         Text(
             text = stringResource(slot.label),
@@ -534,11 +538,13 @@ private fun TvSlot.owns(place: TvPlace): Boolean = when (this) {
 private fun SlotIcon(
     slot: TvSlot,
     lit: Boolean,
+    filled: Boolean,
     size: androidx.compose.ui.unit.Dp,
     icon: androidx.compose.ui.unit.Dp,
     focus: FocusRequester,
     allow: Boolean,
 ) {
+    val bare = slot.marksLibrary() && !filled
     Box(
         modifier = Modifier
             .size(size)
@@ -546,25 +552,52 @@ private fun SlotIcon(
             .focusProperties { canFocus = allow }
             .focusable()
             .clip(CircleShape)
-            .background(if (lit) slot.color.copy(alpha = 0.22f) else Color.Transparent),
+            .background(if (lit && !bare) slot.color.copy(alpha = 0.22f) else Color.Transparent),
         contentAlignment = Alignment.Center,
     ) {
-        val tint = when {
-            slot == TvSlot.Watched -> slot.color
-            lit -> slot.color
-            else -> IdleInk
-        }
-        SlotGlyph(slot, tint, icon)
+        SlotGlyph(slot, slot.menuIcon(filled), menuTint(slot, filled, focused = false, lit = lit), icon)
+    }
+}
+
+private fun TvSlot.marksLibrary(): Boolean = this == TvSlot.Favorites || this == TvSlot.Watched
+
+private fun TvSlot.filled(savedFilled: Boolean, watchedFilled: Boolean): Boolean = when (this) {
+    TvSlot.Favorites -> savedFilled
+    TvSlot.Watched -> watchedFilled
+    else -> true
+}
+
+private fun TvSlot.menuIcon(filled: Boolean): ImageVector? = when (this) {
+    TvSlot.Favorites -> if (filled) icon else BookmarkOutline
+    TvSlot.Watched -> if (filled) TvTelegramChecks else Icons.Filled.Check
+    else -> icon
+}
+
+private fun menuTint(slot: TvSlot, filled: Boolean, focused: Boolean, lit: Boolean): Color {
+    if (slot.marksLibrary() && !filled) {
+        return if (focused) Color(0xFF141414) else Color.White
+    }
+    return when {
+        slot == TvSlot.Watched -> slot.color
+        slot == TvSlot.Favorites && filled -> slot.color
+        focused -> Color(0xFF141414)
+        lit -> slot.color
+        else -> IdleInk
     }
 }
 
 @Composable
-private fun SlotGlyph(slot: TvSlot, tint: Color, size: androidx.compose.ui.unit.Dp) {
+private fun SlotGlyph(
+    slot: TvSlot,
+    icon: ImageVector?,
+    tint: Color,
+    size: androidx.compose.ui.unit.Dp,
+) {
     val description = stringResource(slot.label)
     val glyph = Modifier.size(size)
     if (slot.mark != 0) {
         Icon(painterResource(slot.mark), description, tint = tint, modifier = glyph)
-    } else if (slot.icon != null) {
-        Icon(slot.icon, description, tint = tint, modifier = glyph)
+    } else if (icon != null) {
+        Icon(icon, description, tint = tint, modifier = glyph)
     }
 }

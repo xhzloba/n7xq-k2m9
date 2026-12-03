@@ -610,6 +610,7 @@ internal fun TvDetailColumn(
                                 ?: loaded?.backdrops?.firstOrNull { it.isNotBlank() }
                             container.watched.add(movie.toSaved().copy(backdropUrl = still))
                             container.favorites.remove(movie.id)
+                            container.resume.resetProgress(movie.id)
                             watchedNotice(true)
                         } else {
                             container.watched.remove(movie.id)
