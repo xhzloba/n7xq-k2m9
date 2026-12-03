@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -205,19 +206,18 @@ internal fun TvSideMenu(
             plateX.snapTo(awayPx)
         }
     }
-    val plateLive = open || plateX.value > awayPx + 1f
-    val shown by animateFloatAsState(
+    val plateLive by remember(awayPx) { derivedStateOf { open || plateX.value > awayPx + 1f } }
+    val shown = animateFloatAsState(
         targetValue = if (open) 1f else 0f,
         animationSpec = tween(260),
         label = "tv-menu",
     )
+    val washLive by remember(shown) { derivedStateOf { open || shown.value > 0.001f } }
     val travel by animateFloatAsState(
         targetValue = if (compact && !open) 1f else 0f,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
         label = "pill",
     )
-    val well = lerp(PillWell, 16.dp, travel)
-    val iconSize = lerp(15.dp, 9.dp, travel)
     val kindFocus = remember { Kinds.map { FocusRequester() } }
     val view = LocalView.current
     val pickPlace: (TvPlace) -> Unit = { next ->
@@ -254,14 +254,16 @@ internal fun TvSideMenu(
             }
             .onGloballyPositioned { originY = it.positionInRoot().y },
     ) {
-        if (open || shown > 0.001f) {
+        if (washLive) {
             TvBackdropWash(
                 backdrop = backdrop,
-                alpha = shown * 0.74f,
+                alpha = { shown.value * 0.74f },
                 modifier = Modifier.fillMaxSize(),
             )
         }
         if (!plateLive) {
+            val well = lerp(PillWell, 16.dp, travel)
+            val iconSize = lerp(15.dp, 9.dp, travel)
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterStart)

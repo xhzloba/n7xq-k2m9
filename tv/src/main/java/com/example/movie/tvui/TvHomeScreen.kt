@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
@@ -328,14 +329,16 @@ internal fun TvHomeScreen(
             )
         }
         val textW = (maxWidth * 0.50f - TvRailInset).coerceIn(240.dp, 560.dp)
-        TvHeroMeta(
-            movie = settled,
-            width = textW,
-            facts = heroFacts,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = TvRailInset, top = 52.dp),
-        )
+        CompositionLocalProvider(LocalBonePulse provides visible) {
+            TvHeroMeta(
+                movie = settled,
+                width = textW,
+                facts = heroFacts,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = TvRailInset, top = 52.dp),
+            )
+        }
         val posterH = (maxHeight * 0.32f).coerceIn(136.dp, 216.dp)
         val rowHeight = posterH + 50.dp + RowGap
         val stageHeight = rowHeight + TitleHeight + 6.dp + posterH * 0.16f - 26.dp
@@ -464,7 +467,6 @@ private fun TvSoftFrame(
         armed = null
         incoming = null
     }
-    val fade = alpha.value
     val baseUrl = under?.takeIf { it != url && underCarry && cover }
     val baseModel = remember(baseUrl, requestKey) { baseUrl?.let(requestOf) }
     val topModel = remember(url, requestKey) { requestOf(url) }
@@ -493,7 +495,7 @@ private fun TvSoftFrame(
                 .graphicsLayer {
                     this.alpha = when {
                         under == url -> 1f
-                        armed == url -> fade
+                        armed == url -> alpha.value
                         else -> 0f
                     }
                 },
@@ -749,15 +751,22 @@ private fun TvHeroBody(
     }
 }
 
+/** Скрытые экраны (alpha 0) держат скелетон в композиции. Бесконечная пульсация там будит рендер всего окна. */
+private val LocalBonePulse = compositionLocalOf { true }
+
 @Composable
 private fun TvHeroSkeleton(width: Dp, overviewLines: Int) {
-    val pulse = rememberInfiniteTransition(label = "hero-empty")
-    val bone by pulse.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.18f,
-        animationSpec = infiniteRepeatable(tween(680), RepeatMode.Reverse),
-        label = "hero-empty-alpha",
-    )
+    val bone = if (LocalBonePulse.current) {
+        val pulse = rememberInfiniteTransition(label = "hero-empty")
+        pulse.animateFloat(
+            initialValue = 0.08f,
+            targetValue = 0.18f,
+            animationSpec = infiniteRepeatable(tween(680), RepeatMode.Reverse),
+            label = "hero-empty-alpha",
+        ).value
+    } else {
+        0.08f
+    }
     Column(Modifier.width(width)) {
         Box(Modifier.height(LogoHeight), contentAlignment = Alignment.CenterStart) {
             Bone(Modifier.width(200.dp).height(34.dp), bone)
@@ -789,6 +798,7 @@ private fun TvHeroSkeleton(width: Dp, overviewLines: Int) {
 
 @Composable
 private fun pulsingBone(): Float {
+    if (!LocalBonePulse.current) return 0.08f
     val pulse = rememberInfiniteTransition(label = "hero-bone")
     val bone by pulse.animateFloat(
         initialValue = 0.08f,
@@ -1032,6 +1042,7 @@ private fun TvRailRow(
             val context = LocalContext.current
             val posterPxW = with(LocalDensity.current) { posterW.roundToPx() }
             val posterPxH = with(LocalDensity.current) { posterHeight.roundToPx() }
+            val heldPick by rememberUpdatedState(selected)
             CompositionLocalProvider(LocalBringIntoViewSpec provides StillPoster) {
             LazyRow(
                 state = listState,
@@ -1048,7 +1059,7 @@ private fun TvRailRow(
                 itemsIndexed(movies, key = { index, item -> "${item.id}#$index" }) { index, item ->
                     val interaction = remember { MutableInteractionSource() }
                     var focused by remember { mutableStateOf(false) }
-                    val lifted = focused || (hold && active && (index == selected || index == pinned[0]))
+                    val lifted = focused || (hold && active && (index == heldPick || index == pinned[0]))
                     val scale by animateFloatAsState(
                         targetValue = if (lifted) 1.06f else 1f,
                         animationSpec = tween(if (hold) 0 else 160),

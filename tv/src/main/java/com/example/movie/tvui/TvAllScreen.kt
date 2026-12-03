@@ -185,12 +185,11 @@ internal fun TvAllPage(
     val blur = settings.tvAllUltraBlur
     val motion = remember { TvWashMotion(ShelfWash) }
     val washes = remember { HashMap<String, PosterWash>() }
-    val liveWash = motion.current()
     DisposableEffect(Unit) {
-        onDispose { backdrop.posterHold = null }
+        onDispose { backdrop.posterMotion = null }
     }
     SideEffect {
-        backdrop.posterHold = if (blur) liveWash else null
+        backdrop.posterMotion = if (blur) motion else null
     }
     LaunchedEffect(blur, posterTarget, movies.getOrNull(posterTarget)?.id) {
         if (!blur) return@LaunchedEffect

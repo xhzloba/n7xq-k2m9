@@ -13,9 +13,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
@@ -46,8 +48,11 @@ internal class TvBackdrop {
     var washFor: String? = null
     var settled: PosterWash? = null
 
+    var posterMotion: TvWashMotion? = null
+
     /** Цвет постера в полном списке. Деталка стартует с него и доезжает до кадра. */
-    var posterHold: PosterWash? = null
+    val posterHold: PosterWash?
+        get() = posterMotion?.let { Snapshot.withoutReadObservation { it.snapshot() } }
 
     /** Цвет, который деталка уже рисует. Следующий фильм в стеке стартует с него, не с главной. */
     var shown: PosterWash? = null
@@ -68,6 +73,13 @@ internal class TvWashMotion(
 
     @Composable
     fun current(): PosterWash = PosterWash(
+        topLeft = topLeft.value,
+        topRight = topRight.value,
+        bottomRight = bottomRight.value,
+        bottomLeft = bottomLeft.value,
+    )
+
+    fun snapshot(): PosterWash = PosterWash(
         topLeft = topLeft.value,
         topRight = topRight.value,
         bottomRight = bottomRight.value,
@@ -117,6 +129,7 @@ internal fun TvWashFill(
     modifier: Modifier = Modifier,
     alpha: Float = 1f,
     intensity: Float = 1f,
+    alphaOf: (() -> Float)? = null,
 ) {
     Box(
         modifier
@@ -135,7 +148,8 @@ internal fun TvWashFill(
                             scaleX = fullW / bufferW.toFloat()
                             scaleY = fullH / bufferH.toFloat()
                             transformOrigin = TransformOrigin(0f, 0f)
-                            this.alpha = alpha
+                            this.alpha = alphaOf?.invoke() ?: alpha
+                            compositingStrategy = CompositingStrategy.Offscreen
                             clip = false
                         }
                     }
@@ -153,10 +167,10 @@ internal fun TvMotionWash(motion: TvWashMotion, intensity: Float = 1f) {
 @Composable
 internal fun TvBackdropWash(
     backdrop: TvBackdrop,
-    alpha: Float,
+    alpha: () -> Float,
     modifier: Modifier = Modifier,
 ) {
-    TvWashFill(backdrop.wash, modifier, alpha)
+    TvWashFill(backdrop.wash, modifier, alphaOf = alpha)
 }
 
 internal fun Movie.washSource(fromBackdrop: Boolean): String? = if (fromBackdrop) {
