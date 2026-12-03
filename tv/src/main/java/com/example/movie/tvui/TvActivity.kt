@@ -48,6 +48,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -144,6 +145,17 @@ private fun TvShell(model: TvHomeViewModel) {
             ),
         )
     }
+    val watched by container.watched.items.collectAsStateWithLifecycle()
+    val watchedRails = remember(watched) {
+        listOf(
+            TvRail(
+                id = "watched",
+                titleRes = com.example.movie.R.string.section_watched,
+                movies = watched.map { it.toMovie() },
+                ready = true,
+            ),
+        )
+    }
     var place by rememberSaveable { mutableStateOf(TvPlace.Home) }
     var under by rememberSaveable { mutableStateOf(TvPlace.Home) }
     var menuFocused by remember { mutableStateOf(false) }
@@ -158,6 +170,7 @@ private fun TvShell(model: TvHomeViewModel) {
     val catalogRail = remember { mutableStateMapOf<String, String>() }
     val catalogPicks = remember { mutableStateMapOf<String, Int>() }
     val savedPicks = remember { mutableStateMapOf<String, Int>() }
+    val watchedPicks = remember { mutableStateMapOf<String, Int>() }
     var catalogReset by remember { mutableIntStateOf(0) }
     var returning by remember { mutableIntStateOf(0) }
     var reach by remember { mutableIntStateOf(0) }
@@ -244,13 +257,15 @@ private fun TvShell(model: TvHomeViewModel) {
         if (kind != null) catalogModel.show(kind)
     }
     LaunchedEffect(place) {
-        if (place != TvPlace.Home && place != TvPlace.Favorites && place.kind == null) browsing = false
+        if (place != TvPlace.Home && place != TvPlace.Favorites && place != TvPlace.Watched && place.kind == null) {
+            browsing = false
+        }
     }
     LaunchedEffect(returning, place, rails, catalogRails, shelf) {
         if (returning == 0 || shelf != null) return@LaunchedEffect
         val ready = when {
             place == TvPlace.Home -> rails.isEmpty() || rails.any { it.ready || it.movies.isNotEmpty() }
-            place == TvPlace.Favorites -> true
+            place == TvPlace.Favorites || place == TvPlace.Watched -> true
             kind != null -> catalogRails.any { it.id.startsWith("$kind:") && (it.ready || it.movies.isNotEmpty()) }
             else -> true
         }
@@ -321,10 +336,11 @@ private fun TvShell(model: TvHomeViewModel) {
                 .zIndex(if (kind != null) 1f else 0f),
         )
         val savedEmpty = saved.isEmpty()
-        LaunchedEffect(place, savedEmpty, detailMovie, shelf) {
-            if (place == TvPlace.Favorites && savedEmpty && detailMovie == null && shelf == null) {
-                browsing = false
-            }
+        val watchedEmpty = watched.isEmpty()
+        LaunchedEffect(place, savedEmpty, watchedEmpty, detailMovie, shelf) {
+            val emptyLibrary = (place == TvPlace.Favorites && savedEmpty) ||
+                (place == TvPlace.Watched && watchedEmpty)
+            if (emptyLibrary && detailMovie == null && shelf == null) browsing = false
         }
         TvHomeScreen(
             rails = savedRails,
@@ -350,8 +366,48 @@ private fun TvShell(model: TvHomeViewModel) {
                 .fillMaxSize()
                 .zIndex(if (shown == TvPlace.Favorites) 1f else 0f),
         )
+        TvHomeScreen(
+            rails = watchedRails,
+            activeId = "watched",
+            onActiveId = {},
+            picks = watchedPicks,
+            reset = 0,
+            visible = shown == TvPlace.Watched && !watchedEmpty,
+            posterTarget = posterTarget,
+            menuFocus = anchor,
+            menuFocused = menuFocused,
+            onBrowsing = { browsing = it },
+            onReachMenu = { reach++ },
+            onRetry = {},
+            onSeeAll = {
+                shelfIndex = 0
+                shelf = it
+            },
+            onOpenMovie = showDetail,
+            hold = shelf != null || detailMovie != null || place == TvPlace.Settings,
+            backdrop = backdrop,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(if (shown == TvPlace.Watched) 1f else 0f),
+        )
         if (shown == TvPlace.Favorites && savedEmpty && detailMovie == null && shelf == null) {
             TvSavedEmpty(
+                title = stringResource(com.example.movie.R.string.nav_saved),
+                hint = stringResource(com.example.movie.R.string.library_watch_empty),
+                icon = BookmarkFilled,
+                onReachMenu = { reach++ },
+                posterTarget = posterTarget,
+                backdrop = backdrop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(2f),
+            )
+        }
+        if (shown == TvPlace.Watched && watchedEmpty && detailMovie == null && shelf == null) {
+            TvSavedEmpty(
+                title = stringResource(com.example.movie.R.string.section_watched),
+                hint = stringResource(com.example.movie.R.string.library_watched_empty),
+                icon = TvTelegramChecks,
                 onReachMenu = { reach++ },
                 posterTarget = posterTarget,
                 backdrop = backdrop,
@@ -506,6 +562,9 @@ private fun TvPlainPage(
 
 @Composable
 private fun TvSavedEmpty(
+    title: String,
+    hint: String,
+    icon: ImageVector,
     onReachMenu: () -> Unit,
     posterTarget: TvPosterTarget,
     backdrop: TvBackdrop,
@@ -563,7 +622,7 @@ private fun TvSavedEmpty(
                 .background(ComposeColor.White.copy(alpha = 0.06f)),
         ) {
             Icon(
-                imageVector = BookmarkFilled,
+                imageVector = icon,
                 contentDescription = null,
                 tint = ComposeColor.White.copy(alpha = 0.14f),
                 modifier = Modifier
@@ -573,14 +632,14 @@ private fun TvSavedEmpty(
             )
             Column(Modifier.padding(horizontal = 22.dp, vertical = 22.dp)) {
                 Text(
-                    text = stringResource(com.example.movie.R.string.nav_saved),
+                    text = title,
                     color = ComposeColor.White,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 20.sp,
                     lineHeight = 26.sp,
                 )
                 Text(
-                    text = stringResource(com.example.movie.R.string.library_watch_empty),
+                    text = hint,
                     modifier = Modifier.padding(top = 8.dp, end = 108.dp),
                     color = CinemaMuted,
                     fontSize = 16.sp,

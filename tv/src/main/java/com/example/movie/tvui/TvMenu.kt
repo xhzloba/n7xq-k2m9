@@ -44,8 +44,10 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -80,6 +82,7 @@ internal enum class TvPlace(
     CartoonSeries(R.string.catalog_cartoon_series, "multserial"),
     Anime(R.string.catalog_anime, "anime"),
     Favorites(R.string.nav_saved),
+    Watched(R.string.section_watched),
     Kinopoisk(R.string.nav_kinopoisk, mark = R.drawable.ic_nav_kinopoisk, color = Color(0xFFFF6600)),
     Search(R.string.nav_search, icon = ShellIcons.search, color = Color.White),
     Settings(R.string.nav_settings, icon = ShellIcons.settings, color = Color(0xFFD4920A)),
@@ -98,10 +101,11 @@ private enum class TvSlot(
     Series(R.string.catalog_series, icon = ShellIcons.series, color = Color(0xFF7B8CFF), place = TvPlace.Serial),
     Catalog(R.string.nav_catalog, icon = ShellIcons.catalog, color = Color(0xFF14A36A)),
     Favorites(R.string.nav_saved, icon = ShellIcons.saved, color = Color(0xFFE0A24A), place = TvPlace.Favorites),
+    Watched(R.string.section_watched, icon = TvTelegramChecks, color = TvTelegramCheck, place = TvPlace.Watched),
     Settings(R.string.nav_settings, icon = ShellIcons.settings, color = Color(0xFFD4920A), place = TvPlace.Settings),
 }
 
-internal const val TvSlotCount = 7
+internal const val TvSlotCount = 8
 
 internal val TvPlace.slot: Int
     get() = when (this) {
@@ -111,14 +115,15 @@ internal val TvPlace.slot: Int
         TvPlace.Serial -> 3
         TvPlace.Cartoon, TvPlace.CartoonSeries, TvPlace.Anime -> 4
         TvPlace.Favorites -> 5
-        TvPlace.Settings -> 6
+        TvPlace.Watched -> 6
+        TvPlace.Settings -> 7
     }
 
 private enum class TvBand(@StringRes val title: Int, val slots: List<TvSlot>) {
     Search(R.string.nav_search, listOf(TvSlot.Search)),
     Home(R.string.nav_home, listOf(TvSlot.Home)),
     Library(R.string.menu_section_library, listOf(TvSlot.Movies, TvSlot.Series, TvSlot.Catalog)),
-    Saved(R.string.nav_saved, listOf(TvSlot.Favorites)),
+    Saved(R.string.nav_saved, listOf(TvSlot.Favorites, TvSlot.Watched)),
     More(R.string.menu_section_more, listOf(TvSlot.Settings)),
 }
 
@@ -131,6 +136,27 @@ private val Kinds = listOf(
 )
 
 private val IdleInk = Color(0xFFC7C7CC)
+
+/** Синий галочки «прочитано» в Telegram. */
+internal val TvTelegramCheck = Color(0xFF2AABEE)
+
+/** Две галочки, как «прочитано» в Telegram. */
+internal val TvTelegramChecks: ImageVector = ImageVector.Builder(
+    name = "telegramChecks",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    addPath(
+        pathData = PathParser().parsePathString(
+            "M18,7l-1.41,-1.41l-6.34,6.34l1.41,1.41z" +
+                "M22.24,5.59L11.66,16.17L7.48,12l-1.41,1.41L11.66,19l12,-12z" +
+                "M0.41,13.41L6,19l1.41,-1.41L1.83,12z",
+        ).toNodes(),
+        fill = SolidColor(Color.Black),
+    )
+}.build()
 private val PillShape = RoundedCornerShape(percent = 50)
 private val MenuPlate = Color(0xFF0C0C0C)
 private val PlateEdge = Color.White.copy(alpha = 0.16f)
@@ -413,7 +439,12 @@ private fun SideRow(
     var focused by remember(slot) { mutableStateOf(false) }
     val view = LocalView.current
     val ink = if (focused) Color(0xFF141414) else Color.White
-    val glyph = if (focused) ink else if (slot.owns(current)) slot.color else IdleInk
+    val glyph = when {
+        slot == TvSlot.Watched -> slot.color
+        focused -> ink
+        slot.owns(current) -> slot.color
+        else -> IdleInk
+    }
     val openKind = {
         val picked = Kinds.indexOf(current).coerceAtLeast(0)
         runCatching { kindFocus[picked].requestFocus() }
@@ -518,7 +549,12 @@ private fun SlotIcon(
             .background(if (lit) slot.color.copy(alpha = 0.22f) else Color.Transparent),
         contentAlignment = Alignment.Center,
     ) {
-        SlotGlyph(slot, if (lit) slot.color else IdleInk, icon)
+        val tint = when {
+            slot == TvSlot.Watched -> slot.color
+            lit -> slot.color
+            else -> IdleInk
+        }
+        SlotGlyph(slot, tint, icon)
     }
 }
 

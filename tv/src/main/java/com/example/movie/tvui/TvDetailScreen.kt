@@ -83,6 +83,7 @@ import coil.compose.AsyncImage
 import com.example.movie.R
 import com.example.movie.di.LocalAppContainer
 import com.example.movie.domain.model.CastMember
+import com.example.movie.domain.model.ContentKind
 import com.example.movie.domain.model.FranchiseTrailer
 import com.example.movie.domain.model.Movie
 import com.example.movie.domain.model.MovieDetail
@@ -205,6 +206,21 @@ internal fun TvDetailColumn(
     val context = LocalContext.current
     fun favoriteNotice(added: Boolean) {
         val text = context.getString(if (added) R.string.notice_tv_saved else R.string.notice_tv_removed)
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
+    fun watchedNotice(added: Boolean) {
+        val series = movie.kind == ContentKind.Series ||
+            movie.type.equals("serial", true) ||
+            movie.type.equals("series", true) ||
+            movie.type.equals("tv", true)
+        val text = context.getString(
+            when {
+                added && series -> R.string.notice_watched_series
+                added -> R.string.notice_watched_movie
+                series -> R.string.notice_watched_series_off
+                else -> R.string.notice_watched_movie_off
+            },
+        )
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
     val savedIds by container.favorites.ids.collectAsStateWithLifecycle()
@@ -330,12 +346,15 @@ internal fun TvDetailColumn(
             return@LaunchedEffect
         }
         if (detail == null && place != 0 && place != 1) return@LaunchedEffect
+        // Догрузка карточки не возвращает фокус на «Смотреть», если уже ушли на иконку.
+        if (place == 0 && action != 0) return@LaunchedEffect
         val target = if (place == 1 && overview.isNotBlank()) overviewLead else watch
         val wantTop = target === watch
         pin.top = wantTop
         var landed = false
         repeat(8) {
             if (menuFocused) return@LaunchedEffect
+            if (place == 0 && action != 0) return@LaunchedEffect
             val moved = runCatching { target.requestFocus() }
             if (moved.isSuccess && moved.getOrNull() != false) {
                 landed = true
@@ -585,11 +604,16 @@ internal fun TvDetailColumn(
                     focus = dockModifier(3),
                     mark = TvRoundMark.Seen,
                     onClick = {
-                        if (movie.id in container.watched.ids.value) {
-                            container.watched.remove(movie.id)
-                        } else {
-                            container.watched.add(movie.toSaved())
+                        val adding = movie.id !in container.watched.ids.value
+                        if (adding) {
+                            val still = movie.backdropUrl?.takeIf { it.isNotBlank() }
+                                ?: loaded?.backdrops?.firstOrNull { it.isNotBlank() }
+                            container.watched.add(movie.toSaved().copy(backdropUrl = still))
                             container.favorites.remove(movie.id)
+                            watchedNotice(true)
+                        } else {
+                            container.watched.remove(movie.id)
+                            watchedNotice(false)
                         }
                     },
                 ),
@@ -827,8 +851,7 @@ internal fun TvWatchButton(
         val season = resume.season
         val episode = resume.episode
         if (season != null && episode != null) {
-            stringResource(R.string.watch_resume) + " · " +
-                stringResource(R.string.player_episode, season, episode) + " · " + clock
+            stringResource(R.string.watch_resume) + " · $season×$episode · " + clock
         } else {
             stringResource(R.string.watch_resume) + " · " + clock
         }
@@ -877,10 +900,12 @@ internal fun TvRoundButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val savedOn = action.mark == TvRoundMark.Save && action.on
+    val seenOn = action.mark == TvRoundMark.Seen && action.on
     val ink = when {
         !action.enabled -> Color.White.copy(alpha = 0.28f)
         focused -> Color.Black
         savedOn -> SavedGold
+        seenOn -> TvTelegramCheck
         else -> Color.White
     }
     val shape = RoundedCornerShape(percent = 50)
@@ -896,6 +921,7 @@ internal fun TvRoundButton(
                     !action.enabled -> Color.White.copy(alpha = 0.06f)
                     focused -> Color.White
                     savedOn -> SavedGold.copy(alpha = 0.22f)
+                    seenOn -> TvTelegramCheck.copy(alpha = 0.22f)
                     action.on -> Color.White.copy(alpha = 0.24f)
                     else -> Color.White.copy(alpha = 0.14f)
                 },
@@ -924,10 +950,10 @@ internal fun TvRoundButton(
                 modifier = glyph,
             )
             TvRoundMark.Seen -> Icon(
-                imageVector = Icons.Filled.Check,
+                imageVector = if (action.on) TvTelegramChecks else Icons.Filled.Check,
                 contentDescription = action.label,
-                tint = ink,
-                modifier = glyph,
+                tint = if (action.on) TvTelegramCheck else ink,
+                modifier = if (action.on) Modifier.size(16.dp) else glyph,
             )
             TvRoundMark.Magnet -> Icon(
                 painter = painterResource(R.drawable.ic_action_magnet),
