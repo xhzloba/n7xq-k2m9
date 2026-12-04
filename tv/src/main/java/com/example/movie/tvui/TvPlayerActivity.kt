@@ -19,6 +19,7 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
+import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -41,7 +42,9 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.example.movie.MovieApplication
 import com.example.movie.data.player.FrameCrop
+import com.example.movie.data.player.WatchCodec
 import com.example.movie.data.player.WatchKind
+import com.example.movie.data.player.WatchManifest
 import com.example.movie.data.player.WatchSubtitle
 import com.example.movie.domain.model.ResumeItem
 import com.example.movie.domain.model.toSaved
@@ -330,7 +333,8 @@ class TvPlayerActivity : ComponentActivity() {
     private fun playIndex(index: Int) {
         if (index !in TvPlaySession.episodes.indices || index == episodeAt) return
         val episode = TvPlaySession.episodes[index]
-        val manifest = episode.manifests.matching(preferredKind, preferredCodec) ?: return
+        val manifest = episode.manifests.matching(preferredKind, preferredCodec)
+            ?.let { episode.manifests.playable(it) } ?: return
         val exo = player ?: return
         episodeAt = index
         TvPlaySession.index = index
@@ -553,6 +557,27 @@ private data class ResumeStamp(
     val audioIndex: Int,
     val audioName: String,
 )
+
+@OptIn(UnstableApi::class)
+private val av1OnDevice: Boolean by lazy {
+    runCatching { Av1OnChip.getDecoderInfos(MimeTypes.VIDEO_AV1, false, false).isNotEmpty() }.getOrDefault(false)
+}
+
+@OptIn(UnstableApi::class)
+private val vp9OnDevice: Boolean by lazy {
+    runCatching {
+        MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_VP9, false, false).isNotEmpty()
+    }.getOrDefault(false)
+}
+
+/** Без декодера AV1 играет только звук, поэтому как Lift: AV1 → DASH VP9 → HLS. */
+internal fun List<WatchManifest>.playable(manifest: WatchManifest): WatchManifest {
+    if (manifest.codec != WatchCodec.Av1 || av1OnDevice) return manifest
+    return firstOrNull { it.codec == WatchCodec.Vp9 && it.kind == WatchKind.Dash && vp9OnDevice }
+        ?: firstOrNull { it.kind == WatchKind.Hls }
+        ?: firstOrNull { it.codec == WatchCodec.H264 }
+        ?: manifest
+}
 
 @UnstableApi
 private val Av1OnChip = MediaCodecSelector { mime, secure, tunneling ->

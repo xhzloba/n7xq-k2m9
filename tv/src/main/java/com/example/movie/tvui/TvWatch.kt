@@ -271,7 +271,7 @@ internal fun TvWatchPlate(
     }
     fun play() {
         if (!armed() || opening) return
-        val manifest = picked ?: return
+        val manifest = items.playable(picked ?: return)
         val page = pageUrl ?: return
         val pickedVoice = voice.coerceIn(0, (voices.size - 1).coerceAtLeast(0))
         val pickedIndex = voiceOrder.getOrNull(pickedVoice) ?: pickedVoice
@@ -888,11 +888,13 @@ internal suspend fun android.content.Context.playTvResume(item: ResumeItem): Boo
     val manifests = playback.stream.manifests
     if (manifests.isEmpty()) return false
     val savedCodec = item.codec.takeIf { it.isNotBlank() }
-    val manifest = if (savedCodec == null) {
-        manifests.preferExternal()
-    } else {
-        manifests.matching(item.streamKind.ifBlank { "hls" }, savedCodec) ?: manifests.preferExternal()
-    }
+    val manifest = manifests.playable(
+        if (savedCodec == null) {
+            manifests.preferExternal()
+        } else {
+            manifests.matching(item.streamKind.ifBlank { "hls" }, savedCodec) ?: manifests.preferExternal()
+        },
+    )
     val queued = playback.episodes.map { it.queued() }
     val at = queued.indexOfFirst { episode ->
         if (item.season != null && item.episode != null) {
