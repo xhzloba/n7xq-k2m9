@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +37,7 @@ import com.example.movie.domain.model.toMovie
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +51,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -97,6 +100,7 @@ class TvActivity : ComponentActivity() {
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         setContent {
             val container = (application as MovieApplication).container
+            val overlays = remember { TvOverlays() }
             CompositionLocalProvider(
                 LocalAppContainer provides container,
                 LocalUserSettings provides container.userSettings,
@@ -105,6 +109,7 @@ class TvActivity : ComponentActivity() {
                     CompositionLocalProvider(
                         LocalTelevision provides true,
                         LocalPlayerTurn provides false,
+                        LocalTvOverlays provides overlays,
                     ) {
                     MovieTheme {
                         val model: TvHomeViewModel = viewModel(factory = TvHomeViewModel.factory(container))
@@ -282,6 +287,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
         }
     }
     val anchor = menuFocus[place.slot]
+    val buried = if (shelf != null || detailMovie != null) Hidden else Modifier
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -309,7 +315,8 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(if (shown == TvPlace.Home) 1f else 0f),
+                .zIndex(if (shown == TvPlace.Home) 1f else 0f)
+                .then(buried),
         )
         TvHomeScreen(
             rails = catalogRails,
@@ -333,7 +340,8 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(if (kind != null) 1f else 0f),
+                .zIndex(if (kind != null) 1f else 0f)
+                .then(buried),
         )
         val savedEmpty = saved.isEmpty()
         val watchedEmpty = watched.isEmpty()
@@ -364,7 +372,8 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(if (shown == TvPlace.Favorites) 1f else 0f),
+                .zIndex(if (shown == TvPlace.Favorites) 1f else 0f)
+                .then(buried),
         )
         TvHomeScreen(
             rails = watchedRails,
@@ -388,7 +397,8 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(if (shown == TvPlace.Watched) 1f else 0f),
+                .zIndex(if (shown == TvPlace.Watched) 1f else 0f)
+                .then(buried),
         )
         if (shown == TvPlace.Favorites && savedEmpty && detailMovie == null && shelf == null) {
             TvSavedEmpty(
@@ -426,7 +436,8 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 onOpenMovie = showDetail,
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(2f),
+                    .zIndex(2f)
+                    .then(buried),
             )
             TvPlace.Kinopoisk -> TvPlainPage(
                 title = stringResource(shown.label),
@@ -454,7 +465,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 rail = rail,
                 menuFocused = menuFocused,
                 returning = returning,
-                posterTarget = shelfIndex,
+                targetOf = { shelfIndex },
                 onPosterTarget = { shelfIndex = it },
                 onOpen = showDetail,
                 onReachMenu = { reach++ },
@@ -464,7 +475,8 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 backdrop = backdrop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(3f),
+                    .zIndex(3f)
+                    .then(if (detailMovie != null) Hidden else Modifier),
             )
         }
         TvSideMenu(
@@ -523,11 +535,30 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
     }
 }
 
+private val Hidden = Modifier.graphicsLayer { alpha = 0f }
+
+/** Панели справа (смотреть, торренты, трейлеры, описание) закрывают угол с часами. */
+internal class TvOverlays {
+    var plates by mutableIntStateOf(0)
+}
+
+internal val LocalTvOverlays = staticCompositionLocalOf { TvOverlays() }
+
+@Composable
+internal fun TvPlateOpen() {
+    val overlays = LocalTvOverlays.current
+    DisposableEffect(overlays) {
+        overlays.plates++
+        onDispose { overlays.plates-- }
+    }
+}
+
 private val TvClockFormat = DateTimeFormatter.ofPattern("HH:mm")
 private val TvClockShape = RoundedCornerShape(percent = 50)
 
 @Composable
 private fun TvCornerClock(modifier: Modifier = Modifier) {
+    val overlays = LocalTvOverlays.current
     var text by remember { mutableStateOf(LocalTime.now().format(TvClockFormat)) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -542,6 +573,7 @@ private fun TvCornerClock(modifier: Modifier = Modifier) {
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         modifier = modifier
+            .graphicsLayer { alpha = if (overlays.plates > 0) 0f else 1f }
             .focusProperties { canFocus = false }
             .background(ComposeColor.Black.copy(alpha = 0.46f), TvClockShape)
             .padding(horizontal = 11.dp, vertical = 4.dp),

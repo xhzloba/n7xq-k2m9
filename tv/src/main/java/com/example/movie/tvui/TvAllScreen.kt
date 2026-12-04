@@ -34,7 +34,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +62,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -76,6 +76,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.example.movie.R
 import com.example.movie.presentation.home.ShelfOverlapSkips
 import com.example.movie.presentation.home.ShelfPages
@@ -108,6 +109,9 @@ private val TitleBlock = 28.dp
 private val TitleSpacer = 2.dp
 private val GridGap = 4.dp
 private val RowGap = 22.dp
+private val CellCaption = TextStyle(
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+)
 
 /**
  * Вверх и вниз — одна пружина до стабильной точки.
@@ -152,7 +156,7 @@ internal fun TvAllPage(
     rail: TvRail,
     menuFocused: Boolean,
     returning: Int,
-    posterTarget: Int,
+    targetOf: () -> Int,
     onPosterTarget: (Int) -> Unit,
     onOpen: (Movie) -> Unit,
     onReachMenu: () -> Unit,
@@ -168,6 +172,8 @@ internal fun TvAllPage(
         factory = TvShelfListViewModel.Factory(container, rail),
     )
     val movies = model.movies
+    val posterTarget = targetOf()
+    val movieCount by rememberUpdatedState(movies.size)
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val step = remember { arrayOfNulls<Job>(1) }
@@ -175,12 +181,17 @@ internal fun TvAllPage(
     val titleLead = with(LocalDensity.current) {
         (TitleTop + TitleBlock + TitleSpacer + GridGap).toPx()
     }
-    val requesters = remember(rail.id) { mutableStateListOf<FocusRequester>() }
+    val requesters = remember(rail.id) { ArrayList<FocusRequester>() }
     if (requesters.size < movies.size) {
         repeat(movies.size - requesters.size) { requesters += FocusRequester() }
     }
 
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val screenW = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val gapsW = with(density) { (TvRailInset + 48.dp + 26.dp * (GridColumns - 1)).toPx() }
+    val coverW = ((screenW - gapsW) / GridColumns).toInt().coerceAtLeast(1)
+    val coverH = (coverW / 0.68f).toInt().coerceAtLeast(1)
     val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
     val blur = settings.tvAllUltraBlur
     val motion = remember { TvWashMotion(ShelfWash) }
@@ -206,7 +217,13 @@ internal fun TvAllPage(
         val loader = context.imageLoader
         for (movie in tail) {
             val url = movie.posterUrl?.takeIf { it.isNotBlank() } ?: continue
-            loader.enqueue(ImageRequest.Builder(context).data(url).build())
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .size(coverW, coverH)
+                    .scale(Scale.FILL)
+                    .build(),
+            )
         }
     }
     var seenLast by remember { mutableIntStateOf(Int.MIN_VALUE) }
@@ -314,6 +331,8 @@ internal fun TvAllPage(
                 val row = index / GridColumns
                 TvAllCell(
                     movie = movie,
+                    coverW = coverW,
+                    coverH = coverH,
                     focus = requesters[index],
                     allow = !menuFocused && !hold,
                     topInset = if (row > 0) RowGap - GridGap else 0.dp,
@@ -322,7 +341,7 @@ internal fun TvAllPage(
                     onOpen = { onOpen(movie) },
                     onVertical = { delta ->
                         val target = index + delta
-                        if (target in movies.indices) {
+                        if (target in 0 until movieCount) {
                             edge.anchor = if (target < GridColumns) titleLead else 0f
                             edge.row = target / GridColumns
                             val req = requesters[target]
@@ -357,6 +376,8 @@ internal fun TvAllPage(
 @Composable
 private fun TvAllCell(
     movie: Movie,
+    coverW: Int,
+    coverH: Int,
     focus: FocusRequester,
     allow: Boolean,
     topInset: Dp,
@@ -375,6 +396,14 @@ private fun TvAllCell(
     )
     val cover = movie.posterUrl?.takeIf { it.isNotBlank() }
     var missing by remember(movie.id, cover) { mutableStateOf(cover == null) }
+    val context = LocalContext.current
+    val coverRequest = remember(cover, coverW, coverH) {
+        ImageRequest.Builder(context)
+            .data(cover)
+            .size(coverW, coverH)
+            .scale(Scale.FILL)
+            .build()
+    }
     Column(Modifier.fillMaxWidth().padding(top = topInset)) {
         Box(
             modifier = Modifier
@@ -442,7 +471,7 @@ private fun TvAllCell(
         ) {
             if (!missing) {
                 AsyncImage(
-                    model = cover,
+                    model = coverRequest,
                     contentDescription = stringResource(R.string.poster_content_description, movie.title),
                     contentScale = ContentScale.Crop,
                     onError = { missing = true },
@@ -458,9 +487,7 @@ private fun TvAllCell(
                 )
             }
         }
-        val caption = TextStyle(
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-        )
+        val caption = CellCaption
         Text(
             text = movie.title,
             color = Color.White,

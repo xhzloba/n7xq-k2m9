@@ -111,6 +111,7 @@ internal fun TvWatchPlate(
     type: String = "",
     onClose: () -> Unit,
 ) {
+    TvPlateOpen()
     val context = LocalContext.current
     val container = LocalAppContainer.current
     val failedText = stringResource(R.string.tv_watch_error)
@@ -329,7 +330,7 @@ internal fun TvWatchPlate(
     ) {
         Column(
             Modifier
-                .width(380.dp)
+                .width(340.dp)
                 .fillMaxHeight()
                 .border(1.dp, Color.White.copy(alpha = 0.16f), PosterShape)
                 .clip(PosterShape)

@@ -76,6 +76,7 @@ internal fun TvTorrentsPlate(
     title: String,
     onClose: () -> Unit,
 ) {
+    TvPlateOpen()
     val container = LocalAppContainer.current
     val context = LocalContext.current
     val copied = stringResource(R.string.tv_torrents_copied)

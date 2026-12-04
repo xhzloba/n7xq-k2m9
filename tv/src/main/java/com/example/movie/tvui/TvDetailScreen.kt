@@ -984,6 +984,7 @@ private fun TvTrailerPlate(
     onPick: (FranchiseTrailer) -> Unit,
     onClose: () -> Unit,
 ) {
+    TvPlateOpen()
     val requesters = remember(items) { List(items.size) { FocusRequester() } }
     LaunchedEffect(items) {
         val first = requesters.firstOrNull() ?: return@LaunchedEffect
@@ -1466,6 +1467,7 @@ private fun TvOverviewBlock(
 
 @Composable
 private fun TvOverviewPlate(text: String, onClose: () -> Unit) {
+    TvPlateOpen()
     val focus = remember { FocusRequester() }
     val view = LocalView.current
     LaunchedEffect(Unit) {
