@@ -24,6 +24,13 @@ internal interface VokinoApi {
         @Query("hdr") hdr: Int? = null,
         @Query("genre") genre: String? = null,
         @Query("country") country: String? = null,
+        @Query("cast") cast: String? = null,
+    ): CatalogResponseDto
+
+    @GET("v2/compilations/content/{id}")
+    suspend fun compilation(
+        @Path("id") id: String,
+        @Query("token") token: String,
     ): CatalogResponseDto
 
     @GET("v2/recommendations/list")

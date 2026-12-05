@@ -62,6 +62,9 @@ internal fun ViewResponseDto.toMovieDetail(): MovieDetail {
                     id = member.id.ifBlank { name },
                     name = name,
                     photoUrl = member.poster.orNullIfBlank(),
+                    biography = member.biography.plainText(),
+                    birthday = member.birthday.plainText(),
+                    birthPlace = member.birthPlace.plainText(),
                 )
             }
         },
@@ -133,6 +136,33 @@ private fun JsonElement?.isoDate(): String? {
     if (raw.length != 10 || raw[4] != '-' || raw[7] != '-') return null
     if (!raw.all { it.isDigit() || it == '-' }) return null
     return raw
+}
+
+private val HtmlTag = Regex("<[^>]+>")
+private val HtmlCode = Regex("&#(\\d{1,5});")
+private val HtmlNamed = mapOf(
+    "&nbsp;" to " ",
+    "&laquo;" to "«",
+    "&raquo;" to "»",
+    "&mdash;" to "—",
+    "&ndash;" to "–",
+    "&quot;" to "\"",
+    "&amp;" to "&",
+)
+
+/** Биография приходит с HTML-сущностями (`&#160;`). */
+private fun JsonElement?.plainText(): String {
+    val raw = (this as? JsonPrimitive)?.contentOrNull ?: return ""
+    var text = raw.replace(HtmlTag, "")
+    text = HtmlCode.replace(text) { match ->
+        when (val code = match.groupValues[1].toInt()) {
+            160 -> " "
+            in 1..0xFFFF -> code.toChar().toString()
+            else -> ""
+        }
+    }
+    HtmlNamed.forEach { (entity, plain) -> text = text.replace(entity, plain) }
+    return text.trim()
 }
 
 private fun JsonElement?.positiveRating(): Float? {

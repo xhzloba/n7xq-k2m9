@@ -4,6 +4,10 @@ data class CastMember(
     val id: String,
     val name: String,
     val photoUrl: String?,
+    val biography: String = "",
+    /** Как в API: `04.08.1955`. */
+    val birthday: String = "",
+    val birthPlace: String = "",
 )
 
 data class MovieDetail(

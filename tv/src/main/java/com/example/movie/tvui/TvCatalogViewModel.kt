@@ -51,27 +51,35 @@ internal class TvCatalogViewModel(
         job?.cancel()
         val type = _type.value
         cache.remove(type)
-        val sorts = CatalogSort.forType(type)
-        _rails.value = sorts.map { sort ->
-            TvRail(
-                id = "$type:${sort.name}",
-                titleRes = sort.title,
-                query = CatalogQuery(sort = sort.sort, type = type, country = sort.country),
-            )
+        val specs = specsFor(type)
+        _rails.value = specs.map { spec ->
+            TvRail(id = spec.id, titleRes = spec.titleRes, query = spec.query)
         }
         job = viewModelScope.launch {
-            sorts.forEach { sort ->
+            specs.forEach { spec ->
                 launch {
-                    val loaded = load(type, sort)
+                    val loaded = load(spec.query)
                     if (!isActive) return@launch
-                    publish("$type:${sort.name}", loaded)
+                    publish(spec.id, loaded)
                 }
             }
         }
     }
 
-    private suspend fun load(type: String, sort: CatalogSort): Result<List<Movie>> {
-        val query = CatalogQuery(sort = sort.sort, type = type, country = sort.country)
+    private fun specsFor(type: String): List<RailSpec> {
+        val sorts = CatalogSort.forType(type).map { sort ->
+            RailSpec(
+                id = "$type:${sort.name}",
+                titleRes = sort.title,
+                query = CatalogQuery(sort = sort.sort, type = type, country = sort.country),
+            )
+        }
+        val extra = Compilations[type] ?: return sorts
+        val at = sorts.indexOfFirst { it.id == "$type:${CatalogSort.Popular.name}" } + 1
+        return sorts.take(at) + extra.toSpec(type) + sorts.drop(at)
+    }
+
+    private suspend fun load(query: CatalogQuery): Result<List<Movie>> {
         val movies = ArrayList<Movie>(RailSize)
         val seen = HashSet<String>()
         var failed = false
@@ -125,9 +133,32 @@ internal class TvCatalogViewModel(
         }
     }
 
+    private data class RailSpec(
+        val id: String,
+        @StringRes val titleRes: Int,
+        val query: CatalogQuery,
+    )
+
+    private data class Compilation(
+        val key: String,
+        val id: String,
+        @StringRes val titleRes: Int,
+    ) {
+        fun toSpec(type: String) = RailSpec(
+            id = "$type:$key",
+            titleRes = titleRes,
+            query = CatalogQuery(sort = "", type = type, compilation = id),
+        )
+    }
+
     companion object {
         const val RailSize = 15
         private const val Pages = 4
+
+        /** Подборки Вокино: в ряду первые 15, в полном списке вся подборка. */
+        private val Compilations = mapOf(
+            "movie" to Compilation("top250", "66fa5fc9dd606aae9ea0a9dc", R.string.tv_top250_movies),
+        )
 
         val Kinds = listOf(
             TvCategory("movie", R.string.catalog_movies),

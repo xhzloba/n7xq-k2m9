@@ -8,6 +8,10 @@ data class CatalogQuery(
     val hdr: Boolean = false,
     val genre: String? = null,
     val country: String? = null,
+    /** Подборка `v2/compilations/content/{id}`: весь список одной страницей, sort и фильтры не действуют. */
+    val compilation: String? = null,
+    /** Фильмография человека `v2/list?cast=`. */
+    val cast: String? = null,
 ) {
     val id: String = buildString {
         append(sort)
@@ -18,6 +22,8 @@ data class CatalogQuery(
         if (hdr) append(":hdr")
         if (!genre.isNullOrBlank()) append(':').append(genre)
         if (!country.isNullOrBlank()) append(':').append(country)
+        if (!compilation.isNullOrBlank()) append(":k:").append(compilation)
+        if (!cast.isNullOrBlank()) append(":cast:").append(cast)
     }
 }
 

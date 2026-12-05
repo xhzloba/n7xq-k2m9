@@ -32,7 +32,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import com.example.movie.domain.model.CastMember
 import com.example.movie.domain.model.Movie
+import androidx.compose.runtime.key
 import com.example.movie.domain.model.toMovie
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -196,9 +198,12 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
     var reach by remember { mutableIntStateOf(0) }
     var shelf by remember { mutableStateOf<TvRail?>(null) }
     var shelfIndex by remember { mutableIntStateOf(0) }
-    var detailStack by remember { mutableStateOf(listOf<Movie>()) }
+    var detailStack by remember { mutableStateOf(listOf<TvStackEntry>()) }
     val detailSpots = remember { HashMap<String, DetailSpot>() }
-    val detailMovie = detailStack.lastOrNull()
+    val personSpots = remember { HashMap<String, PersonSpot>() }
+    val stackTop = detailStack.lastOrNull()
+    val detailMovie = (stackTop as? TvStackEntry.Film)?.movie
+    val stacked = stackTop != null
     var watching by remember { mutableStateOf(false) }
     val backdrop = remember { TvBackdrop() }
     SideEffect {
@@ -212,10 +217,16 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
     val exitArmed = remember { longArrayOf(0L) }
     val showDetail: (Movie) -> Unit = { movie ->
         detailSpots.remove(movie.id)
-        detailStack = listOf(movie)
+        personSpots.clear()
+        detailStack = listOf(TvStackEntry.Film(movie))
     }
     val pushDetail: (Movie) -> Unit = { movie ->
-        if (detailStack.lastOrNull()?.id != movie.id) detailStack = detailStack + movie
+        val top = (detailStack.lastOrNull() as? TvStackEntry.Film)?.movie
+        if (top?.id != movie.id) detailStack = detailStack + TvStackEntry.Film(movie)
+    }
+    val openPerson: (CastMember) -> Unit = { person ->
+        val top = (detailStack.lastOrNull() as? TvStackEntry.Person)?.person
+        if (top?.id != person.id) detailStack = detailStack + TvStackEntry.Person(person)
     }
     val closeDetail = {
         backGuard[0] = SystemClock.elapsedRealtime()
@@ -245,7 +256,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 place = under
                 reach++
             }
-            detailMovie != null -> closeDetail()
+            stacked -> closeDetail()
             shelf != null -> closeShelf()
             now - exitArmed[0] < 2_000L -> {
                 var host: android.content.Context = context
@@ -287,7 +298,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
         }
     }
     val anchor = menuFocus[place.slot]
-    val buried = if (shelf != null || detailMovie != null) Hidden else Modifier
+    val buried = if (shelf != null || stacked) Hidden else Modifier
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -311,7 +322,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = covered || shelf != null || detailMovie != null || place == TvPlace.Settings,
+            hold = covered || shelf != null || stacked || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -336,7 +347,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = covered || shelf != null || detailMovie != null || place == TvPlace.Settings,
+            hold = covered || shelf != null || stacked || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -345,10 +356,10 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
         )
         val savedEmpty = saved.isEmpty()
         val watchedEmpty = watched.isEmpty()
-        LaunchedEffect(place, savedEmpty, watchedEmpty, detailMovie, shelf) {
+        LaunchedEffect(place, savedEmpty, watchedEmpty, stacked, shelf) {
             val emptyLibrary = (place == TvPlace.Favorites && savedEmpty) ||
                 (place == TvPlace.Watched && watchedEmpty)
-            if (emptyLibrary && detailMovie == null && shelf == null) browsing = false
+            if (emptyLibrary && !stacked && shelf == null) browsing = false
         }
         TvHomeScreen(
             rails = savedRails,
@@ -368,7 +379,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = covered || shelf != null || detailMovie != null || place == TvPlace.Settings,
+            hold = covered || shelf != null || stacked || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
@@ -393,14 +404,14 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 shelf = it
             },
             onOpenMovie = showDetail,
-            hold = covered || shelf != null || detailMovie != null || place == TvPlace.Settings,
+            hold = covered || shelf != null || stacked || place == TvPlace.Settings,
             backdrop = backdrop,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(if (shown == TvPlace.Watched) 1f else 0f)
                 .then(buried),
         )
-        if (shown == TvPlace.Favorites && savedEmpty && detailMovie == null && shelf == null) {
+        if (shown == TvPlace.Favorites && savedEmpty && !stacked && shelf == null) {
             TvSavedEmpty(
                 title = stringResource(com.example.movie.R.string.nav_saved),
                 hint = stringResource(com.example.movie.R.string.library_watch_empty),
@@ -413,7 +424,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                     .zIndex(2f),
             )
         }
-        if (shown == TvPlace.Watched && watchedEmpty && detailMovie == null && shelf == null) {
+        if (shown == TvPlace.Watched && watchedEmpty && !stacked && shelf == null) {
             TvSavedEmpty(
                 title = stringResource(com.example.movie.R.string.section_watched),
                 hint = stringResource(com.example.movie.R.string.library_watched_empty),
@@ -431,7 +442,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 menuFocus = anchor,
                 posterTarget = posterTarget,
                 menuFocused = menuFocused,
-                hold = covered || detailMovie != null || place == TvPlace.Settings,
+                hold = covered || stacked || place == TvPlace.Settings,
                 onReachMenu = { reach++ },
                 onOpenMovie = showDetail,
                 modifier = Modifier
@@ -471,12 +482,12 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 onReachMenu = { reach++ },
                 onClose = closeShelf,
                 backGuard = backGuard,
-                hold = covered || detailMovie != null,
+                hold = covered || stacked,
                 backdrop = backdrop,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(3f)
-                    .then(if (detailMovie != null) Hidden else Modifier),
+                    .then(if (stacked) Hidden else Modifier),
             )
         }
         TvSideMenu(
@@ -502,7 +513,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 .align(Alignment.CenterStart)
                 .zIndex(4f),
         )
-        if (detailMovie == null) {
+        if (!stacked) {
             SideEffect { backdrop.shown = null }
         }
         detailMovie?.let { movie ->
@@ -515,6 +526,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 posterFirst = place == TvPlace.Search || shelf != null,
                 backdrop = backdrop,
                 onWatching = { watching = it },
+                onOpenPerson = openPerson,
                 onClose = closeDetail,
                 onOpenMovie = pushDetail,
                 spot = detailSpots.getOrPut(movie.id) { DetailSpot() },
@@ -523,6 +535,23 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                     .fillMaxSize()
                     .zIndex(if (watching) 6f else 3.5f),
             )
+        }
+        (stackTop as? TvStackEntry.Person)?.person?.let { person ->
+            key(person.id, detailStack.size) {
+                TvPersonPage(
+                    person = person,
+                    menuFocused = menuFocused,
+                    onReachMenu = { reach++ },
+                    onOpenMovie = pushDetail,
+                    onClose = closeDetail,
+                    backGuard = backGuard,
+                    spot = personSpots.getOrPut(person.id) { PersonSpot() },
+                    backdrop = backdrop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(3.5f),
+                )
+            }
         }
         if (!watching) {
             TvCornerClock(
@@ -536,6 +565,12 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
 }
 
 private val Hidden = Modifier.graphicsLayer { alpha = 0f }
+
+/** Стек поверх экранов: деталки фильмов и страницы актёров вперемешку. */
+internal sealed interface TvStackEntry {
+    data class Film(val movie: Movie) : TvStackEntry
+    data class Person(val person: CastMember) : TvStackEntry
+}
 
 /** Панели справа (смотреть, торренты, трейлеры, описание) закрывают угол с часами. */
 internal class TvOverlays {

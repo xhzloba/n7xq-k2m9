@@ -42,6 +42,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +62,7 @@ internal fun TvSettingsScreen(
     onReachMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    TvPlateOpen()
     val repository = LocalUserSettings.current
     val settings by repository.settings.collectAsStateWithLifecycle()
     val plexFocus = remember { FocusRequester() }
@@ -68,9 +70,13 @@ internal fun TvSettingsScreen(
     val originalFocus = remember { FocusRequester() }
     val blurFocus = remember { FocusRequester() }
     val logoFocus = remember { FocusRequester() }
-    val rows = remember(plexFocus, framesFocus, originalFocus, blurFocus, logoFocus) {
-        listOf(plexFocus, framesFocus, originalFocus, blurFocus, logoFocus)
+    val dreamFocus = remember { FocusRequester() }
+    val rows = remember(plexFocus, framesFocus, originalFocus, blurFocus, logoFocus, dreamFocus) {
+        listOf(plexFocus, framesFocus, originalFocus, blurFocus, logoFocus, dreamFocus)
     }
+    val context = LocalContext.current
+    val dreamSupported = remember { TvDreamSwitch.supported() }
+    var dreamOn by remember { mutableStateOf(dreamSupported && TvDreamSwitch.enabled(context)) }
     var focusedRow by remember { mutableIntStateOf(0) }
     SideEffect {
         val current = rows[focusedRow.coerceIn(0, rows.lastIndex)]
@@ -163,9 +169,25 @@ internal fun TvSettingsScreen(
                 onChecked = repository::setPlayerLogo,
                 rowFocus = logoFocus,
                 above = blurFocus,
-                below = null,
+                below = dreamFocus,
                 enabled = !menuFocused,
                 onFocused = { focusedRow = 4 },
+                onReachMenu = onReachMenu,
+            )
+            TvToggleRow(
+                title = stringResource(R.string.settings_tv_dream),
+                hint = stringResource(
+                    if (dreamSupported) R.string.settings_tv_dream_hint else R.string.settings_tv_dream_unsupported,
+                ),
+                checked = dreamOn,
+                onChecked = { on ->
+                    if (dreamSupported && TvDreamSwitch.set(context, on)) dreamOn = on
+                },
+                rowFocus = dreamFocus,
+                above = logoFocus,
+                below = null,
+                enabled = !menuFocused,
+                onFocused = { focusedRow = 5 },
                 onReachMenu = onReachMenu,
             )
         }

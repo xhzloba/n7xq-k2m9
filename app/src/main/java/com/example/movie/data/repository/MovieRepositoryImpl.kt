@@ -68,17 +68,24 @@ internal class MovieRepositoryImpl(
         limit: Int?,
         background: Boolean,
     ): Result<MoviePage> = runApi(background = background) {
-        val response = api.list(
-            sort = query.sort.takeIf { it.isNotBlank() },
-            type = query.type,
-            page = page,
-            token = token,
-            uhd = if (query.uhd) 1 else null,
-            dolbyVision = if (query.dolbyVision) 1 else null,
-            hdr = if (query.hdr) 1 else null,
-            genre = query.genre?.takeIf { it.isNotBlank() },
-            country = query.country?.takeIf { it.isNotBlank() },
-        )
+        val compilation = query.compilation?.takeIf { it.isNotBlank() }
+        if (compilation != null && page > 1) return@runApi MoviePage(movies = emptyList(), hasMore = false)
+        val response = if (compilation != null) {
+            api.compilation(id = compilation, token = token)
+        } else {
+            api.list(
+                sort = query.sort.takeIf { it.isNotBlank() },
+                type = query.type,
+                page = page,
+                token = token,
+                uhd = if (query.uhd) 1 else null,
+                dolbyVision = if (query.dolbyVision) 1 else null,
+                hdr = if (query.hdr) 1 else null,
+                genre = query.genre?.takeIf { it.isNotBlank() },
+                country = query.country?.takeIf { it.isNotBlank() },
+                cast = query.cast?.takeIf { it.isNotBlank() },
+            )
+        }
         val movies = response
             .requireChannels()
             .map { it.toDomain() }

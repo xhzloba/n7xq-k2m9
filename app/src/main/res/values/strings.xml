@@ -31,6 +31,18 @@
     <string name="watch_now">Смотреть</string>
     <string name="tv_watch_online">Смотреть онлайн</string>
     <string name="tv_overview">Описание</string>
+    <string name="tv_top250_movies">Топ 250 фильмов</string>
+    <string name="tv_person_sort">Сортировка</string>
+    <string name="tv_person_sort_popular">По популярности</string>
+    <string name="tv_person_sort_rating">По рейтингу</string>
+    <string name="tv_person_sort_year">По году</string>
+    <string name="tv_person_empty">Фильмов с этим актёром не нашлось</string>
+    <plurals name="tv_person_age">
+        <item quantity="one">%d год</item>
+        <item quantity="few">%d года</item>
+        <item quantity="many">%d лет</item>
+        <item quantity="other">%d лет</item>
+    </plurals>
     <string name="tv_torrents">Торренты</string>
     <string name="tv_torrents_loading">Ищем раздачи…</string>
     <string name="tv_torrents_empty">Раздач не найдено</string>
@@ -567,6 +579,9 @@
     <string name="settings_tv_all_ultrablur_hint">Заливка четырьмя цветами с постера в фокусе. Выключено — ровный фон.</string>
     <string name="settings_player_logo">Логотип в плеере</string>
     <string name="settings_player_logo_hint">Слева сверху во время просмотра, если у фильма он есть. Выключено — угол пустой.</string>
+    <string name="settings_tv_dream">Заставка Lumen</string>
+    <string name="settings_tv_dream_hint">Кадры фильмов, пока ТВ простаивает. Выбрать: настройки ТВ → Заставка.</string>
+    <string name="settings_tv_dream_unsupported">Этот телевизор не поддерживает заставки приложений.</string>
     <string name="settings_white_titles">Белые заголовки</string>
     <string name="settings_white_titles_hint">Заголовки полок белые и жирные. Выключено — серые.</string>
     <string name="settings_poster_titles">Названия под обложками</string>

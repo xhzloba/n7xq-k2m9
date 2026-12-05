@@ -124,6 +124,7 @@ internal fun TvDetailColumn(
     onClose: () -> Unit,
     backGuard: LongArray,
     spot: DetailSpot,
+    onOpenPerson: (CastMember) -> Unit = {},
     live: Boolean = true,
     onLoaded: (MovieDetail) -> Unit,
     onMiss: () -> Unit = {},
@@ -670,6 +671,7 @@ internal fun TvDetailColumn(
                     spot.index = index
                     spot.place[2] = index
                 },
+                onOpen = onOpenPerson,
             )
         }
         if (similar.isNotEmpty()) {
@@ -1082,6 +1084,7 @@ private fun TvPeopleRow(
     arm: ((Int) -> Unit) -> Unit,
     onReachMenu: () -> Unit,
     onSection: (Int) -> Unit,
+    onOpen: (CastMember) -> Unit,
 ) {
     val identity = people.firstOrNull()?.let { it.id to it.name }
     val listState = remember(identity) { LazyListState() }
@@ -1157,6 +1160,17 @@ private fun TvPeopleRow(
                         if (!it.isFocused || pinned()) return@onFocusChanged
                         onSection(index)
                         focusedIndex = index
+                    }
+                    .onPreviewKeyEvent { event ->
+                        val open = event.key == Key.DirectionCenter ||
+                            event.key == Key.Enter ||
+                            event.key == Key.NumPadEnter
+                        if (!open) return@onPreviewKeyEvent false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                        val native = event.nativeKeyEvent
+                        if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                        onOpen(person)
+                        true
                     }
                     .focusProperties {
                         canFocus = live
@@ -1364,9 +1378,12 @@ private fun TvDetailRail(
                     fontSize = 13.sp,
                     lineHeight = 16.sp,
                     fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
                 )
                 item.year?.let { year ->
                     Text(
@@ -1374,8 +1391,11 @@ private fun TvDetailRail(
                         color = CinemaMuted,
                         fontSize = 12.sp,
                         lineHeight = 14.sp,
+                        textAlign = TextAlign.Center,
                         maxLines = 1,
-                        modifier = Modifier.padding(top = 1.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 1.dp),
                     )
                 }
             }

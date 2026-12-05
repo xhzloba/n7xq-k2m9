@@ -400,7 +400,7 @@ private val tmdbFrameSize = Regex("/t/p/(?:original|w\\d+)/")
 private fun String.frameSize(original: Boolean): String =
     replace(tmdbFrameSize, if (original) "/t/p/original/" else "/t/p/w1280/")
 
-private fun tvFrameRequest(
+internal fun tvFrameRequest(
     context: android.content.Context,
     url: String,
     original: Boolean,
@@ -428,7 +428,7 @@ private fun tvFrameRequest(
 }
 
 @Composable
-private fun TvSoftFrame(
+internal fun TvSoftFrame(
     url: String,
     requestKey: Any?,
     requestOf: (String) -> ImageRequest,
@@ -561,7 +561,7 @@ internal fun Modifier.cornerFade(): Modifier = graphicsLayer {
 
 private fun Modifier.offsetY(y: () -> Int): Modifier = offset { IntOffset(0, y()) }
 
-private data class HeroFacts(
+internal data class HeroFacts(
     val runtime: Int?,
     val logo: String?,
     val overview: String,
@@ -600,7 +600,7 @@ private fun TvHeroPrefetch(
 }
 
 @Composable
-private fun TvHeroMeta(
+internal fun TvHeroMeta(
     movie: Movie?,
     width: Dp,
     facts: Map<String, HeroFacts>,
@@ -1266,6 +1266,7 @@ internal fun TvDetailPage(
     posterFirst: Boolean = false,
     backdrop: TvBackdrop,
     onWatching: (Boolean) -> Unit = {},
+    onOpenPerson: (com.example.movie.domain.model.CastMember) -> Unit = {},
     onClose: () -> Unit,
     backGuard: LongArray,
     spot: DetailSpot,
@@ -1599,6 +1600,7 @@ internal fun TvDetailPage(
             onClose = onClose,
             backGuard = backGuard,
             spot = spot,
+            onOpenPerson = onOpenPerson,
             trailerOn = trailerPage != null,
             onPlayTrailer = { clip: FranchiseTrailer ->
                 if (trailerPage == clip.url) {
