@@ -2,6 +2,7 @@ package com.example.movie.tvui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -11,35 +12,40 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -60,8 +66,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Scale
@@ -72,12 +80,15 @@ import com.example.movie.domain.model.CatalogQuery
 import com.example.movie.domain.model.ContentKind
 import com.example.movie.domain.model.Movie
 import com.example.movie.presentation.palette.PosterWash
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.movie.presentation.settings.LocalUserSettings
 import com.example.movie.ui.theme.CinemaMuted
 import com.example.movie.ui.theme.PosterShape
 import java.time.LocalDate
 import java.time.Period
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -108,6 +119,10 @@ private class PersonRail(val shelf: PersonShelf, val movies: List<Movie>)
 private const val PersonPages = 20
 private val PersonPhotoSize = 108.dp
 private val PersonPosterH = 168.dp
+private val PersonTitleH = 28.dp
+private val PersonLazyH = PersonPosterH + 8.dp + 6.dp + 16.dp + 1.dp + 14.dp
+private val PersonRowGap = 22.dp
+private val PersonRowHeight = PersonTitleH + 10.dp + PersonLazyH + PersonRowGap
 private val PersonWash = PosterWash(
     topLeft = Color(0xFF101014),
     topRight = Color(0xFF101014),
@@ -136,21 +151,26 @@ internal fun TvPersonPage(
     backGuard: LongArray,
     spot: PersonSpot,
     backdrop: TvBackdrop,
+    asDirector: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    var movies by remember(person.id) { mutableStateOf(spot.movies) }
-    var loading by remember(person.id) { mutableStateOf(!spot.complete) }
-    var sort by remember(person.id) { mutableStateOf(spot.sort) }
-    var sorting by remember(person.id) { mutableStateOf(false) }
-    var active by remember(person.id) { mutableStateOf(spot.shelf) }
+    var movies by remember(person.id, asDirector) { mutableStateOf(spot.movies) }
+    var loading by remember(person.id, asDirector) { mutableStateOf(!spot.complete) }
+    var sort by remember(person.id, asDirector) { mutableStateOf(spot.sort) }
+    var sorting by remember(person.id, asDirector) { mutableStateOf(false) }
+    var active by remember(person.id, asDirector) { mutableStateOf(spot.shelf) }
 
-    LaunchedEffect(person.id) {
+    LaunchedEffect(person.id, asDirector) {
         if (spot.complete) return@LaunchedEffect
-        val query = CatalogQuery(sort = "", cast = person.id)
+        val query = if (asDirector) {
+            CatalogQuery(sort = "", director = person.name)
+        } else {
+            CatalogQuery(sort = "", cast = person.id)
+        }
         val seen = LinkedHashMap<String, Movie>()
         spot.movies.forEach { seen[it.id] = it }
         while (spot.pages < PersonPages) {
@@ -180,18 +200,73 @@ internal fun TvPersonPage(
             PersonRail(PersonShelf.Series, ordered.filter { it.isSeriesWork() }),
         ).filter { it.movies.isNotEmpty() }
     }
+    var railIndex by remember(person.id) {
+        mutableIntStateOf(if (spot.shelf == PersonShelf.Series) 1 else 0)
+    }
+    val shift = remember(person.id) { Animatable(railIndex.toFloat()) }
+    val slideIndex = if (rails.isEmpty()) 0 else railIndex.coerceIn(0, rails.lastIndex)
+    LaunchedEffect(slideIndex, rails.isNotEmpty()) {
+        if (rails.isEmpty()) return@LaunchedEffect
+        val distance = kotlin.math.abs(shift.value - slideIndex.toFloat())
+        if (distance < 0.01f) return@LaunchedEffect
+        if (distance > 1.01f) {
+            shift.snapTo(slideIndex.toFloat())
+            return@LaunchedEffect
+        }
+        val ms = (distance * 260f).toInt().coerceIn(220, 300)
+        shift.animateTo(slideIndex.toFloat(), tween(ms, easing = EaseInOut))
+    }
 
+    val settings by LocalUserSettings.current.settings.collectAsStateWithLifecycle()
+    val fromFrame = settings.plexBackdrop
     val motion = remember(person.id) { TvWashMotion(backdrop.shown ?: PersonWash) }
     val washes = remember(person.id) { HashMap<String, PosterWash>() }
     var washOf by remember(person.id) { mutableStateOf<Movie?>(null) }
-    LaunchedEffect(washOf?.id) {
+    var settled by remember(person.id) { mutableStateOf<Movie?>(null) }
+    var settledShelf by remember(person.id) { mutableStateOf(active) }
+    val liveRail = rails.firstOrNull { it.shelf == active } ?: rails.getOrNull(slideIndex)
+    val livePick = liveRail?.let { rail ->
+        if (rail.movies.isEmpty()) 0
+        else (spot.index[rail.shelf] ?: 0).coerceIn(0, rail.movies.lastIndex)
+    } ?: 0
+    LaunchedEffect(washOf?.id, active) {
         val item = washOf ?: return@LaunchedEffect
-        val url = item.posterUrl?.takeIf { it.isNotBlank() }
-            ?: item.backdropUrl?.takeIf { it.isNotBlank() }
+        val shelf = active ?: settledShelf
+        if (settled?.id == null) {
+            settled = item
+            settledShelf = shelf
+            return@LaunchedEffect
+        }
+        if (settled?.id == item.id && settledShelf == shelf) return@LaunchedEffect
+        delay(110)
+        settled = item
+        settledShelf = shelf
+    }
+    LaunchedEffect(washOf?.id, livePick, active, fromFrame) {
+        val rail = liveRail ?: return@LaunchedEffect
+        listOf(livePick - 1, livePick + 1, livePick + 2).mapNotNull { rail.movies.getOrNull(it) }
+            .distinctBy { it.id }
+            .forEach { item ->
+                launch {
+                    val url = item.washSource(fromFrame) ?: return@launch
+                    val key = "${item.id}|$fromFrame|$url"
+                    if (washes.containsKey(key)) return@launch
+                    val wash = item.extractTvWash(context, fromFrame) ?: return@launch
+                    if (washes.containsKey(key)) return@launch
+                    washes[key] = wash
+                }
+            }
+    }
+    LaunchedEffect(washOf?.id, washOf?.backdropUrl, washOf?.posterUrl, fromFrame) {
+        val item = washOf ?: return@LaunchedEffect
+        val url = item.washSource(fromFrame) ?: return@LaunchedEffect
+        val key = "${item.id}|$fromFrame|$url"
+        val next = washes[key] ?: item.extractTvWash(context, fromFrame)?.also { washes[key] = it }
             ?: return@LaunchedEffect
-        val next = washes[url] ?: item.extractTvWash(context, false)?.also { washes[url] = it }
-            ?: return@LaunchedEffect
-        motion.glide(next, 760, EaseInOut)
+        if (washOf?.id != item.id) return@LaunchedEffect
+        backdrop.washFor = key
+        backdrop.settled = next
+        if (!motion.holds(next)) motion.glide(next, 760, EaseInOut)
     }
     fun leave() {
         backdrop.shown = motion.snapshot()
@@ -224,6 +299,16 @@ internal fun TvPersonPage(
         }
     }
 
+    fun openShelf(rail: PersonRail) {
+        val index = (spot.index[rail.shelf] ?: 0).coerceIn(0, rail.movies.lastIndex)
+        val at = rails.indexOfFirst { it.shelf == rail.shelf }
+        if (at >= 0) railIndex = at
+        active = rail.shelf
+        spot.shelf = rail.shelf
+        washOf = rail.movies[index]
+        focusAt(rail.shelf, index)
+    }
+
     fun focusSort(parking: Boolean) {
         parked[0] = parking
         if (runCatching { sortFocus.requestFocus() }.getOrNull() == true) return
@@ -248,12 +333,6 @@ internal fun TvPersonPage(
         focusAt(rail.shelf, spot.index[rail.shelf] ?: 0)
     }
 
-    val scroll = rememberScrollState()
-    LaunchedEffect(active, rails.size) {
-        val target = if (active == PersonShelf.Series && rails.size > 1) scroll.maxValue else 0
-        if (scroll.value != target) scroll.animateScrollTo(target, tween(260, easing = EaseInOut))
-    }
-
     BackHandler(enabled = !menuFocused) {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - backGuard[0] < 400L) return@BackHandler
@@ -270,14 +349,40 @@ internal fun TvPersonPage(
     val posterW = PersonPosterH * 0.68f
     val posterPx = with(density) { posterW.roundToPx() } to with(density) { PersonPosterH.roundToPx() }
 
+    val queued = washOf ?: liveRail?.movies?.getOrNull(livePick)
+    LaunchedEffect(queued?.id) {
+        val item = queued ?: return@LaunchedEffect
+        if (washOf?.id != item.id) washOf = item
+    }
+    var frameFailed by remember(settled?.id) { mutableStateOf(false) }
+    val heroBackdrop = settled?.backdropUrl?.takeIf { it.isNotBlank() }
+    val heroPoster = settled?.posterUrl?.takeIf { it.isNotBlank() }
+    val frameUrl = if (frameFailed) heroPoster else heroBackdrop ?: heroPoster
+    val rowPx = with(density) { PersonRowHeight.toPx() }
+    val lastStep = remember(person.id) { longArrayOf(0L) }
     Box(modifier.fillMaxSize().background(Color.Black)) {
-        PersonWashLayer(motion)
+        PersonWashLayer(motion, backdrop)
+        if (frameUrl != null) {
+            TvSoftFrame(
+                url = frameUrl,
+                requestKey = settings.tvOriginalFrames,
+                hold = settledShelf,
+                carry = heroBackdrop != null && !frameFailed && frameUrl == heroBackdrop,
+                cover = false,
+                requestOf = { tvFrameRequest(context, it, settings.tvOriginalFrames) },
+                onError = { if (heroBackdrop != null && it == heroBackdrop) frameFailed = true },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .fillMaxWidth(0.62f)
+                    .fillMaxHeight(0.72f)
+                    .cornerFade(),
+            )
+        }
         CompositionLocalProvider(LocalBringIntoViewSpec provides StillPoster) {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(scroll, enabled = false)
-                    .padding(top = 40.dp, bottom = 36.dp),
+                    .padding(top = 40.dp),
             ) {
                 PersonHeader(person, Modifier.padding(start = TvRailInset, end = 48.dp))
                 Spacer(Modifier.height(18.dp))
@@ -291,52 +396,110 @@ internal fun TvPersonPage(
                         active = null
                     },
                     onOpen = { sorting = true },
-                    onDown = { rails.firstOrNull()?.let { focusAt(it.shelf, spot.index[it.shelf] ?: 0) } },
+                    onDown = {
+                        val rail = rails.getOrNull(slideIndex) ?: return@PersonSortButton
+                        openShelf(rail)
+                    },
                     onLeft = onReachMenu,
                     modifier = Modifier.padding(start = TvRailInset),
                 )
-                Spacer(Modifier.height(22.dp))
-                when {
-                    rails.isEmpty() && loading -> PersonRowSkeleton(posterW)
-                    rails.isEmpty() -> Text(
-                        text = stringResource(R.string.tv_person_empty),
-                        color = CinemaMuted,
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(start = TvRailInset),
-                    )
-                }
-                rails.forEachIndexed { railIndex, rail ->
-                    if (railIndex > 0) Spacer(Modifier.height(22.dp))
-                    PersonRow(
-                        rail = rail,
-                        state = lists.getValue(rail.shelf),
-                        posterPx = posterPx,
-                        allow = allow,
-                        requesterOf = { requesterOf(rail.shelf, it) },
-                        onFocus = { index, movie ->
-                            spot.shelf = rail.shelf
-                            spot.index[rail.shelf] = index
-                            active = rail.shelf
-                            washOf = movie
-                            scope.launch { lists.getValue(rail.shelf).animateScrollToItem(index) }
-                        },
-                        onStep = { index ->
-                            if (index < 0) onReachMenu() else focusAt(rail.shelf, index)
-                        },
-                        onUp = {
-                            val above = rails.getOrNull(railIndex - 1)
-                            if (above == null) focusSort(parking = false) else focusAt(above.shelf, spot.index[above.shelf] ?: 0)
-                        },
-                        onDown = {
-                            rails.getOrNull(railIndex + 1)?.let { below ->
-                                focusAt(below.shelf, spot.index[below.shelf] ?: 0)
+                BoxWithConstraints(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    when {
+                        rails.isEmpty() && loading -> {
+                            val wanted = PersonRowHeight + PersonTitleH
+                            val stageHeight = if (maxHeight < wanted) maxHeight else wanted
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .height(stageHeight)
+                                    .clipToBounds(),
+                            ) {
+                                PersonRowSkeleton(posterW)
                             }
-                        },
-                        onOpen = { movie ->
-                            leave()
-                            onOpenMovie(movie)
-                        },
-                    )
+                        }
+                        rails.isEmpty() -> Text(
+                            text = stringResource(R.string.tv_person_empty),
+                            color = CinemaMuted,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(start = TvRailInset, top = 22.dp),
+                        )
+                        else -> {
+                            val wanted = PersonRowHeight + PersonTitleH
+                            val stageHeight = if (maxHeight < wanted) maxHeight else wanted
+                            val window = (slideIndex - 1)..(slideIndex + 1)
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .height(stageHeight)
+                                    .clipToBounds()
+                                    .onPreviewKeyEvent { event ->
+                                        if (!allow) return@onPreviewKeyEvent false
+                                        val vertical = event.key == Key.DirectionDown || event.key == Key.DirectionUp
+                                        if (!vertical) return@onPreviewKeyEvent false
+                                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        val native = event.nativeKeyEvent
+                                        if (native.repeatCount > 0) {
+                                            val now = android.os.SystemClock.uptimeMillis()
+                                            if (now - lastStep[0] < 90L) return@onPreviewKeyEvent true
+                                        }
+                                        val from = slideIndex
+                                        when (event.key) {
+                                            Key.DirectionDown -> rails.getOrNull(from + 1)?.let { next ->
+                                                lastStep[0] = android.os.SystemClock.uptimeMillis()
+                                                openShelf(next)
+                                            }
+                                            Key.DirectionUp -> {
+                                                lastStep[0] = android.os.SystemClock.uptimeMillis()
+                                                val prev = rails.getOrNull(from - 1)
+                                                if (prev == null) focusSort(parking = false) else openShelf(prev)
+                                            }
+                                        }
+                                        true
+                                    },
+                            ) {
+                                rails.forEachIndexed { index, rail ->
+                                    if (index !in window) return@forEachIndexed
+                                    key(rail.shelf) {
+                                        PersonRow(
+                                            rail = rail,
+                                            state = lists.getValue(rail.shelf),
+                                            posterPx = posterPx,
+                                            allow = allow,
+                                            requesterOf = { requesterOf(rail.shelf, it) },
+                                            onFocus = { itemIndex, movie ->
+                                                spot.shelf = rail.shelf
+                                                spot.index[rail.shelf] = itemIndex
+                                                active = rail.shelf
+                                                railIndex = index
+                                                washOf = movie
+                                                scope.launch {
+                                                    lists.getValue(rail.shelf).animateScrollToItem(itemIndex)
+                                                }
+                                            },
+                                            onStep = { itemIndex ->
+                                                if (itemIndex < 0) onReachMenu() else focusAt(rail.shelf, itemIndex)
+                                            },
+                                            onOpen = { movie ->
+                                                leave()
+                                                onOpenMovie(movie)
+                                            },
+                                            modifier = Modifier
+                                                .zIndex(if (index == slideIndex) 1f else 0f)
+                                                .offset {
+                                                    IntOffset(0, ((index - shift.value) * rowPx).roundToInt())
+                                                },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -348,6 +511,7 @@ internal fun TvPersonPage(
                         sort = picked
                         spot.sort = picked
                         spot.index.clear()
+                        railIndex = 0
                     }
                     spot.shelf = null
                     sorting = false
@@ -359,8 +523,10 @@ internal fun TvPersonPage(
 }
 
 @Composable
-private fun PersonWashLayer(motion: TvWashMotion) {
-    TvWashFill(motion.current())
+private fun PersonWashLayer(motion: TvWashMotion, backdrop: TvBackdrop) {
+    val wash = motion.current()
+    SideEffect { backdrop.wash = wash }
+    TvWashFill(wash)
 }
 
 @Composable
@@ -406,7 +572,7 @@ private fun PersonHeader(person: CastMember, modifier: Modifier = Modifier) {
             }
         }
         Spacer(Modifier.width(24.dp))
-        Column(Modifier.width(560.dp)) {
+        Column(Modifier.width(400.dp)) {
             Text(
                 text = person.name,
                 color = Color.White,
@@ -424,17 +590,6 @@ private fun PersonHeader(person: CastMember, modifier: Modifier = Modifier) {
                     fontSize = 12.sp,
                     lineHeight = 15.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (person.biography.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = person.biography,
-                    color = Color.White.copy(alpha = 0.84f),
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -502,15 +657,17 @@ private fun PersonRow(
     requesterOf: (Movie) -> FocusRequester,
     onFocus: (Int, Movie) -> Unit,
     onStep: (Int) -> Unit,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
     onOpen: (Movie) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val posterW = PersonPosterH * 0.68f
+    Column(modifier.fillMaxWidth()) {
     Row(
-        Modifier.padding(start = TvRailInset),
-        verticalAlignment = Alignment.Bottom,
+        Modifier
+            .padding(start = TvRailInset)
+            .height(PersonTitleH),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = stringResource(rail.shelf.title),
@@ -537,7 +694,7 @@ private fun PersonRow(
         userScrollEnabled = false,
         modifier = Modifier
             .fillMaxWidth()
-            .height(PersonPosterH + 8.dp + 6.dp + 16.dp + 1.dp + 14.dp),
+            .height(PersonLazyH),
     ) {
         itemsIndexed(rail.movies, key = { _, item -> item.id }) { index, item ->
             var focused by remember { mutableStateOf(false) }
@@ -563,9 +720,7 @@ private fun PersonRow(
                     .onPreviewKeyEvent { event ->
                         val handled = event.isOk() ||
                             event.key == Key.DirectionLeft ||
-                            event.key == Key.DirectionRight ||
-                            event.key == Key.DirectionUp ||
-                            event.key == Key.DirectionDown
+                            event.key == Key.DirectionRight
                         if (!handled) return@onPreviewKeyEvent false
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                         val native = event.nativeKeyEvent
@@ -575,13 +730,15 @@ private fun PersonRow(
                         when (event.key) {
                             Key.DirectionLeft -> onStep(index - 1)
                             Key.DirectionRight -> if (index < rail.movies.lastIndex) onStep(index + 1)
-                            Key.DirectionUp -> if (native.repeatCount == 0) onUp()
-                            Key.DirectionDown -> if (native.repeatCount == 0) onDown()
                             else -> onOpen(item)
                         }
                         true
                     }
-                    .focusProperties { canFocus = allow }
+                    .focusProperties {
+                        canFocus = allow
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                    }
                     .focusable(),
             ) {
                 Box(
@@ -634,20 +791,34 @@ private fun PersonRow(
             }
         }
     }
+    Spacer(Modifier.height(PersonRowGap))
+    }
 }
 
 @Composable
 private fun PersonRowSkeleton(posterW: androidx.compose.ui.unit.Dp) {
-    Column(Modifier.padding(start = TvRailInset)) {
+    Column(Modifier.fillMaxWidth()) {
         Box(
             Modifier
-                .width(120.dp)
-                .height(18.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color.White.copy(alpha = 0.10f)),
-        )
-        Spacer(Modifier.height(18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                .padding(start = TvRailInset)
+                .height(PersonTitleH),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .width(120.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = 0.10f)),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier
+                .padding(start = TvRailInset, top = 8.dp)
+                .height(PersonPosterH),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
             repeat(8) {
                 Box(
                     Modifier
@@ -658,6 +829,7 @@ private fun PersonRowSkeleton(posterW: androidx.compose.ui.unit.Dp) {
                 )
             }
         }
+        Spacer(Modifier.height(PersonRowGap))
     }
 }
 

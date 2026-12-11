@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -125,6 +126,7 @@ internal fun TvDetailColumn(
     backGuard: LongArray,
     spot: DetailSpot,
     onOpenPerson: (CastMember) -> Unit = {},
+    onOpenDirector: (CastMember) -> Unit = {},
     live: Boolean = true,
     onLoaded: (MovieDetail) -> Unit,
     onMiss: () -> Unit = {},
@@ -201,6 +203,7 @@ internal fun TvDetailColumn(
     val seen = remember { FocusRequester() }
     val torrent = remember { FocusRequester() }
     val overviewLead = remember { FocusRequester() }
+    val directorFocus = remember { FocusRequester() }
     val castLead = remember { FocusRequester() }
     val similarLead = remember { FocusRequester() }
     val sequelLead = remember { FocusRequester() }
@@ -280,6 +283,7 @@ internal fun TvDetailColumn(
     val stops = buildList {
         add(0 to watch)
         if (overview.isNotBlank()) add(1 to overviewLead)
+        if (director.isNotBlank()) add(6 to directorFocus)
         if (cast.isNotEmpty()) add(2 to castLead)
         if (similar.isNotEmpty()) add(4 to similarLead)
         if (sequels.isNotEmpty()) add(5 to sequelLead)
@@ -349,7 +353,11 @@ internal fun TvDetailColumn(
         if (detail == null && place != 0 && place != 1) return@LaunchedEffect
         // Догрузка карточки не возвращает фокус на «Смотреть», если уже ушли на иконку.
         if (place == 0 && action != 0) return@LaunchedEffect
-        val target = if (place == 1 && overview.isNotBlank()) overviewLead else watch
+        val target = when {
+            place == 6 && director.isNotBlank() -> directorFocus
+            place == 1 && overview.isNotBlank() -> overviewLead
+            else -> watch
+        }
         val wantTop = target === watch
         pin.top = wantTop
         var landed = false
@@ -642,12 +650,22 @@ internal fun TvDetailColumn(
                 director = director,
                 width = width,
                 lead = overviewLead,
+                directorFocus = directorFocus,
                 live = live,
                 onOpen = { reading = true },
+                onOpenDirector = {
+                    val person = cast.personNamed(director)
+                        ?: CastMember(id = director, name = director, photoUrl = null)
+                    onOpenDirector(person)
+                },
                 onReachMenu = onReachMenu,
                 onSection = {
                     section = 1
                     spot.section = 1
+                },
+                onDirector = {
+                    section = 6
+                    spot.section = 6
                 },
             )
         }
@@ -865,6 +883,7 @@ internal fun TvWatchButton(
     Row(
         modifier
             .height(26.dp)
+            .shadow(if (wide) 16.dp else 0.dp, shape, clip = false)
             .clip(shape)
             .background(if (wide) Color.White else Color.White.copy(alpha = 0.14f))
             .clickable(
@@ -1417,16 +1436,27 @@ private fun SectionTitle(title: String, modifier: Modifier = Modifier) {
     )
 }
 
+private fun List<CastMember>.personNamed(name: String): CastMember? {
+    val key = name.personKey()
+    if (key.isEmpty()) return null
+    return firstOrNull { it.name.personKey() == key }
+}
+
+private fun String.personKey(): String = lowercase().replace(Regex("\\s+"), " ").trim()
+
 @Composable
 private fun TvOverviewBlock(
     text: String,
     director: String,
     width: Dp,
     lead: FocusRequester,
+    directorFocus: FocusRequester,
     live: Boolean,
     onOpen: () -> Unit,
+    onOpenDirector: () -> Unit,
     onReachMenu: () -> Unit,
     onSection: () -> Unit,
+    onDirector: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.padding(start = TvRailInset).width(width)) {
@@ -1472,14 +1502,46 @@ private fun TvOverviewBlock(
             )
         }
         if (director.isNotBlank()) {
+            var directorFocused by remember { mutableStateOf(false) }
             Spacer(Modifier.height(8.dp))
             Text(
                 text = stringResource(R.string.detail_director, director),
-                color = Color(0xFFA1A1A6),
+                color = if (directorFocused) Color.White else Color(0xFFA1A1A6),
                 fontSize = 13.sp,
                 lineHeight = 16.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .focusRequester(directorFocus)
+                    .onFocusChanged {
+                        directorFocused = it.isFocused
+                        if (it.isFocused) onDirector()
+                    }
+                    .onPreviewKeyEvent { event ->
+                        val open = event.key == Key.DirectionCenter ||
+                            event.key == Key.Enter ||
+                            event.key == Key.NumPadEnter
+                        val left = event.key == Key.DirectionLeft
+                        if (!open && !left) return@onPreviewKeyEvent false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                        val native = event.nativeKeyEvent
+                        if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                        if (left) onReachMenu() else onOpenDirector()
+                        true
+                    }
+                    .focusProperties {
+                        canFocus = live
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                        left = FocusRequester.Cancel
+                    }
+                    .focusable()
+                    .border(
+                        width = 2.dp,
+                        color = if (directorFocused) Color.White else Color.Transparent,
+                        shape = RoundedCornerShape(8.dp),
+                    )
+                    .padding(vertical = 2.dp),
             )
         }
     }

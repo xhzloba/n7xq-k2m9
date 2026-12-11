@@ -84,6 +84,7 @@ internal class MovieRepositoryImpl(
                 genre = query.genre?.takeIf { it.isNotBlank() },
                 country = query.country?.takeIf { it.isNotBlank() },
                 cast = query.cast?.takeIf { it.isNotBlank() },
+                director = query.director?.takeIf { it.isNotBlank() },
             )
         }
         val movies = response

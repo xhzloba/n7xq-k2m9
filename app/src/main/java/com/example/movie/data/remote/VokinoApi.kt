@@ -25,6 +25,7 @@ internal interface VokinoApi {
         @Query("genre") genre: String? = null,
         @Query("country") country: String? = null,
         @Query("cast") cast: String? = null,
+        @Query("director") director: String? = null,
     ): CatalogResponseDto
 
     @GET("v2/compilations/content/{id}")

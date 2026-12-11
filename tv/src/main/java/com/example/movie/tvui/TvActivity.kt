@@ -224,10 +224,14 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
         val top = (detailStack.lastOrNull() as? TvStackEntry.Film)?.movie
         if (top?.id != movie.id) detailStack = detailStack + TvStackEntry.Film(movie)
     }
-    val openPerson: (CastMember) -> Unit = { person ->
-        val top = (detailStack.lastOrNull() as? TvStackEntry.Person)?.person
-        if (top?.id != person.id) detailStack = detailStack + TvStackEntry.Person(person)
+    val openCrew: (CastMember, Boolean) -> Unit = { person, director ->
+        val top = detailStack.lastOrNull() as? TvStackEntry.Person
+        if (top?.person?.id != person.id || top.director != director) {
+            detailStack = detailStack + TvStackEntry.Person(person, director)
+        }
     }
+    val openPerson: (CastMember) -> Unit = { openCrew(it, false) }
+    val openDirector: (CastMember) -> Unit = { openCrew(it, true) }
     val closeDetail = {
         backGuard[0] = SystemClock.elapsedRealtime()
         if (detailStack.size > 1) {
@@ -527,6 +531,7 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                 backdrop = backdrop,
                 onWatching = { watching = it },
                 onOpenPerson = openPerson,
+                onOpenDirector = openDirector,
                 onClose = closeDetail,
                 onOpenMovie = pushDetail,
                 spot = detailSpots.getOrPut(movie.id) { DetailSpot() },
@@ -536,8 +541,9 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                     .zIndex(if (watching) 6f else 3.5f),
             )
         }
-        (stackTop as? TvStackEntry.Person)?.person?.let { person ->
-            key(person.id, detailStack.size) {
+        (stackTop as? TvStackEntry.Person)?.let { entry ->
+            val person = entry.person
+            key(person.id, entry.director, detailStack.size) {
                 TvPersonPage(
                     person = person,
                     menuFocused = menuFocused,
@@ -545,8 +551,9 @@ private fun TvShell(model: TvHomeViewModel, covered: Boolean = false) {
                     onOpenMovie = pushDetail,
                     onClose = closeDetail,
                     backGuard = backGuard,
-                    spot = personSpots.getOrPut(person.id) { PersonSpot() },
+                    spot = personSpots.getOrPut(if (entry.director) "director:${person.name}" else person.id) { PersonSpot() },
                     backdrop = backdrop,
+                    asDirector = entry.director,
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(3.5f),
@@ -569,7 +576,7 @@ private val Hidden = Modifier.graphicsLayer { alpha = 0f }
 /** Стек поверх экранов: деталки фильмов и страницы актёров вперемешку. */
 internal sealed interface TvStackEntry {
     data class Film(val movie: Movie) : TvStackEntry
-    data class Person(val person: CastMember) : TvStackEntry
+    data class Person(val person: CastMember, val director: Boolean = false) : TvStackEntry
 }
 
 /** Панели справа (смотреть, торренты, трейлеры, описание) закрывают угол с часами. */

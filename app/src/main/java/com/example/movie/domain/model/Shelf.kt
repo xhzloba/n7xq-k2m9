@@ -12,6 +12,8 @@ data class CatalogQuery(
     val compilation: String? = null,
     /** Фильмография человека `v2/list?cast=`. */
     val cast: String? = null,
+    /** Фильмография режиссёра `v2/list?director=`. */
+    val director: String? = null,
 ) {
     val id: String = buildString {
         append(sort)
@@ -24,6 +26,7 @@ data class CatalogQuery(
         if (!country.isNullOrBlank()) append(':').append(country)
         if (!compilation.isNullOrBlank()) append(":k:").append(compilation)
         if (!cast.isNullOrBlank()) append(":cast:").append(cast)
+        if (!director.isNullOrBlank()) append(":director:").append(director)
     }
 }
 

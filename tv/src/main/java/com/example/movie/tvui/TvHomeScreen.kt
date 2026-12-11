@@ -22,7 +22,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,7 +75,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import android.os.Build
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -253,7 +255,7 @@ internal fun TvHomeScreen(
         if (shown?.id != item.id) return@LaunchedEffect
         backdrop.washFor = key
         backdrop.settled = next
-        if (!motion.holds(next)) motion.glide(next, 640, EaseInOut)
+        if (!motion.holds(next)) motion.glide(next, 760, EaseInOut)
     }
 
     val heroBackdrop = settled?.backdropUrl?.takeIf { it.isNotBlank() }
@@ -273,8 +275,8 @@ internal fun TvHomeScreen(
         }
         val distance = kotlin.math.abs(shift.value - activeIndex)
         if (distance < 0.01f) return@LaunchedEffect
-        val ms = (distance * 160f).toInt().coerceIn(120, 180)
-        shift.animateTo(activeIndex.toFloat(), tween(ms, easing = FastOutSlowInEasing))
+        val ms = (distance * 260f).toInt().coerceIn(220, 300)
+        shift.animateTo(activeIndex.toFloat(), tween(ms, easing = EaseInOut))
     }
 
     BoxWithConstraints(
@@ -334,6 +336,7 @@ internal fun TvHomeScreen(
                 movie = settled,
                 width = textW,
                 facts = heroFacts,
+                largeMeta = true,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(start = TvRailInset, top = 52.dp),
@@ -610,14 +613,16 @@ internal fun TvHeroMeta(
     showOverview: Boolean = true,
     logoHeight: Dp = LogoHeight,
     logoMax: Dp = LogoMaxWidth,
+    logoShadow: Boolean = false,
     genreLimit: Int = 2,
+    largeMeta: Boolean = false,
     tail: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.widthIn(max = width)) {
         if (!animate) {
             if (movie != null) {
-                TvHeroBody(movie, width, facts[movie.id], overviewLines, overviewMax, showOverview, logoHeight, logoMax, genreLimit, tail)
+                TvHeroBody(movie, width, facts[movie.id], overviewLines, overviewMax, showOverview, logoHeight, logoMax, logoShadow, genreLimit, largeMeta, tail)
             }
         } else {
             AnimatedContent(
@@ -631,9 +636,9 @@ internal fun TvHeroMeta(
                 label = "hero",
             ) { item ->
                 if (item != null) {
-                    TvHeroBody(item, width, facts[item.id], overviewLines, overviewMax, showOverview, logoHeight, logoMax, genreLimit, tail)
+                    TvHeroBody(item, width, facts[item.id], overviewLines, overviewMax, showOverview, logoHeight, logoMax, logoShadow, genreLimit, largeMeta, tail)
                 } else {
-                    TvHeroSkeleton(width, overviewLines)
+                    TvHeroSkeleton(width, overviewLines, largeMeta)
                 }
             }
         }
@@ -650,9 +655,18 @@ private fun TvHeroBody(
     showOverview: Boolean,
     logoHeight: Dp,
     logoMax: Dp,
+    logoShadow: Boolean,
     genreLimit: Int,
+    largeMeta: Boolean,
     tail: @Composable () -> Unit,
 ) {
+    val ageSize = 10.sp
+    val ageLine = 12.sp
+    val metaSize = if (largeMeta) 13.sp else 11.sp
+    val metaLine = if (largeMeta) 17.sp else 14.sp
+    val overviewSize = 12.sp
+    val overviewLine = 16.sp
+    val metaRow = if (largeMeta) 20.dp else 18.dp
     val logo = facts?.logo ?: movie.logoUrl
     val overview = facts?.overview?.takeIf { it.isNotBlank() } ?: movie.overview
     val waiting = facts == null
@@ -671,21 +685,22 @@ private fun TvHeroBody(
                 width = width,
                 height = logoHeight,
                 maxWidth = logoMax,
+                shadow = logoShadow,
                 onFailed = { logoFailed = true },
             )
         }
         Spacer(Modifier.height(8.dp))
         Row(
-            modifier = Modifier.heightIn(min = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.heightIn(min = metaRow),
+            horizontalArrangement = Arrangement.spacedBy(if (largeMeta) 12.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (movie.age != null) {
                 Text(
                     text = stringResource(R.string.age_badge, movie.age),
                     color = Color.White,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
+                    fontSize = ageSize,
+                    lineHeight = ageLine,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .border(1.dp, Color.White.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
@@ -695,31 +710,31 @@ private fun TvHeroBody(
                 Bone(Modifier.width(28.dp).height(14.dp), bone)
             }
             if (movie.year != null) {
-                Text(movie.year.toString(), color = MetaInk, fontSize = 11.sp, lineHeight = 14.sp)
+                Text(movie.year.toString(), color = MetaInk, fontSize = metaSize, lineHeight = metaLine)
             } else if (waiting) {
-                Bone(Modifier.width(36.dp).height(12.dp), bone)
+                Bone(Modifier.width(if (largeMeta) 48.dp else 36.dp).height(if (largeMeta) 16.dp else 12.dp), bone)
             }
             when {
                 runtime != null -> Text(
                     runtime.asRuntime(),
                     color = MetaInk,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
+                    fontSize = metaSize,
+                    lineHeight = metaLine,
                 )
-                waiting -> Bone(Modifier.width(48.dp).height(12.dp), bone)
+                waiting -> Bone(Modifier.width(if (largeMeta) 64.dp else 48.dp).height(if (largeMeta) 16.dp else 12.dp), bone)
             }
             if (movie.genres.isNotBlank()) {
                 Text(
                     text = movie.genres.twoGenres(genreLimit),
                     color = MetaInk,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
+                    fontSize = metaSize,
+                    lineHeight = metaLine,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
             } else if (waiting) {
-                Bone(Modifier.width(120.dp).height(12.dp), bone)
+                Bone(Modifier.width(if (largeMeta) 160.dp else 120.dp).height(if (largeMeta) 16.dp else 12.dp), bone)
             }
         }
         tail()
@@ -740,8 +755,8 @@ private fun TvHeroBody(
             Text(
                 text = overview.ifBlank { " " },
                 color = Color.White.copy(alpha = if (overview.isBlank()) 0f else 0.84f),
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
+                fontSize = overviewSize,
+                lineHeight = overviewLine,
                 fontWeight = FontWeight.Normal,
                 minLines = overviewLines,
                 maxLines = overviewMax,
@@ -755,7 +770,7 @@ private fun TvHeroBody(
 private val LocalBonePulse = compositionLocalOf { true }
 
 @Composable
-private fun TvHeroSkeleton(width: Dp, overviewLines: Int) {
+private fun TvHeroSkeleton(width: Dp, overviewLines: Int, largeMeta: Boolean = false) {
     val bone = if (LocalBonePulse.current) {
         val pulse = rememberInfiniteTransition(label = "hero-empty")
         pulse.animateFloat(
@@ -773,14 +788,14 @@ private fun TvHeroSkeleton(width: Dp, overviewLines: Int) {
         }
         Spacer(Modifier.height(8.dp))
         Row(
-            Modifier.height(18.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.height(if (largeMeta) 20.dp else 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (largeMeta) 12.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Bone(Modifier.width(28.dp).height(14.dp), bone)
-            Bone(Modifier.width(36.dp).height(12.dp), bone)
-            Bone(Modifier.width(48.dp).height(12.dp), bone)
-            Bone(Modifier.width(120.dp).height(12.dp), bone)
+            Bone(Modifier.width(if (largeMeta) 48.dp else 36.dp).height(if (largeMeta) 16.dp else 12.dp), bone)
+            Bone(Modifier.width(if (largeMeta) 64.dp else 48.dp).height(if (largeMeta) 16.dp else 12.dp), bone)
+            Bone(Modifier.width(if (largeMeta) 160.dp else 120.dp).height(if (largeMeta) 16.dp else 12.dp), bone)
         }
         Spacer(Modifier.height(10.dp))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -839,6 +854,7 @@ private fun TvLogo(
     width: Dp,
     height: Dp,
     maxWidth: Dp,
+    shadow: Boolean = false,
     onFailed: () -> Unit,
 ) {
     var ready by remember(logoUrl) { mutableStateOf(false) }
@@ -851,6 +867,28 @@ private fun TvLogo(
         contentAlignment = Alignment.CenterStart,
     ) {
         if (!ready) Bone(Modifier.width(200.dp).height(34.dp), bone)
+        if (shadow && ready && Build.VERSION.SDK_INT >= 31) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(logoUrl)
+                    .crossfade(false)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                colorFilter = ColorFilter.tint(Color.Black),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = 0.55f
+                        translationX = 3f
+                        translationY = 7f
+                        renderEffect = android.graphics.RenderEffect
+                            .createBlurEffect(10f, 10f, android.graphics.Shader.TileMode.DECAL)
+                            .asComposeRenderEffect()
+                    },
+            )
+        }
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
                 .data(logoUrl)
@@ -940,6 +978,19 @@ private fun TvRailRow(
             delay(40)
         }
     }
+    val scope = rememberCoroutineScope()
+    fun focusPoster(index: Int) {
+        if (index !in requesters.indices) return
+        val target = requesters[index]
+        if (runCatching { target.requestFocus() }.getOrNull() == true) return
+        scope.launch {
+            listState.scrollToItem(index)
+            repeat(8) {
+                if (runCatching { target.requestFocus() }.getOrNull() == true) return@launch
+                delay(16)
+            }
+        }
+    }
     var wasActive by remember(rail.id) { mutableStateOf(false) }
     var heldRow by remember(rail.id) { mutableStateOf(false) }
     LaunchedEffect(active, selected, count, hold) {
@@ -956,19 +1007,14 @@ private fun TvRailRow(
         val back = heldRow
         wasActive = true
         heldRow = false
-        val parked = listState.firstVisibleItemIndex == selected
-        if ((enter || back) && parked) return@LaunchedEffect
-        val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selected }
-        if (visible == null) {
-            listState.scrollToItem(selected)
-            return@LaunchedEffect
-        }
-        val delta = visible.offset - listState.layoutInfo.beforeContentPadding
-        if (delta == 0) return@LaunchedEffect
+        if (!enter && !back) return@LaunchedEffect
+        val parked = listState.firstVisibleItemIndex == selected &&
+            listState.firstVisibleItemScrollOffset == 0
+        if (parked) return@LaunchedEffect
         if (back) {
-            listState.scroll { scrollBy(delta.toFloat()) }
+            listState.scrollToItem(selected)
         } else {
-            listState.animateScrollBy(delta.toFloat(), tween(110, easing = FastOutSlowInEasing))
+            listState.animateScrollToItem(selected)
         }
     }
     Column(modifier.fillMaxWidth()) {
@@ -1080,18 +1126,30 @@ private fun TvRailRow(
                                 val kept = pinned[0]
                                 if (kept >= 0 && index != kept) return@onFocusChanged
                                 onPick(index)
+                                if (!wasActive || heldRow) return@onFocusChanged
+                                scope.launch { listState.animateScrollToItem(index) }
                             }
                             .onPreviewKeyEvent { event ->
                                 if (!focused) return@onPreviewKeyEvent false
                                 val native = event.nativeKeyEvent
                                 when (event.key) {
                                     Key.DirectionLeft -> {
-                                        if (index != 0) return@onPreviewKeyEvent false
+                                        if (index != 0) {
+                                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                                            focusPoster(index - 1)
+                                            return@onPreviewKeyEvent true
+                                        }
                                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                                         if (native.repeatCount > 0 || native.isLongPress) {
                                             return@onPreviewKeyEvent true
                                         }
                                         onReachMenu()
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        if (index >= movies.lastIndex) return@onPreviewKeyEvent false
+                                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                                        focusPoster(index + 1)
                                         true
                                     }
                                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
@@ -1267,6 +1325,7 @@ internal fun TvDetailPage(
     backdrop: TvBackdrop,
     onWatching: (Boolean) -> Unit = {},
     onOpenPerson: (com.example.movie.domain.model.CastMember) -> Unit = {},
+    onOpenDirector: (com.example.movie.domain.model.CastMember) -> Unit = {},
     onClose: () -> Unit,
     backGuard: LongArray,
     spot: DetailSpot,
@@ -1601,6 +1660,7 @@ internal fun TvDetailPage(
             backGuard = backGuard,
             spot = spot,
             onOpenPerson = onOpenPerson,
+            onOpenDirector = onOpenDirector,
             trailerOn = trailerPage != null,
             onPlayTrailer = { clip: FranchiseTrailer ->
                 if (trailerPage == clip.url) {
@@ -1638,6 +1698,7 @@ internal fun TvDetailPage(
                     showOverview = false,
                     logoHeight = LogoHeight,
                     logoMax = LogoMaxWidth,
+                    logoShadow = true,
                     genreLimit = 3,
                     tail = {
                         if (imdb != null || kp != null) {
