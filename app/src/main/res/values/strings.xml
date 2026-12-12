@@ -53,6 +53,10 @@
     <string name="tv_torrents_open">Открыть торрент</string>
     <string name="tv_torrents_copied">Magnet скопирован</string>
     <string name="tv_torrents_unavailable">Нет приложения для magnet</string>
+    <string name="tv_torrent_buffer">Собираем раздачу…</string>
+    <string name="tv_torrent_play_failed">Не удалось начать торрент</string>
+    <string name="tv_torrent_playing">Торрент в плеере</string>
+    <string name="tv_torrent_choose">Открыть в</string>
     <string name="tv_watch_error">Не удалось открыть поток</string>
     <string name="tv_watch_no_player">Нет плеера для этого потока</string>
     <string name="tv_watch_open">Открыть в плеере</string>

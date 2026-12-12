@@ -155,7 +155,7 @@ class TvPlayerActivity : ComponentActivity() {
         surface = video
         spinner = busy
         error = fail
-        val built = buildPlayer(height)
+        val built = buildPlayer(height, kind)
         player = built
         video.player = built
         built.addListener(object : Player.Listener {
@@ -179,7 +179,7 @@ class TvPlayerActivity : ComponentActivity() {
                 fail.text = playbackError.errorCodeName
             }
         })
-        built.setMediaItem(mediaItem(url, kind == "hls", TvPlaySession.subtitles))
+        built.setMediaItem(mediaItem(url, kind, TvPlaySession.subtitles))
         if (start > 0L) built.seekTo(start)
         built.playWhenReady = true
         built.prepare()
@@ -252,6 +252,7 @@ class TvPlayerActivity : ComponentActivity() {
         surface?.player = null
         player?.release()
         player = null
+        if (preferredKind == "file") TvTorrentPlay.stop(this)
         resume = null
         surface = null
         super.onDestroy()
@@ -325,6 +326,7 @@ class TvPlayerActivity : ComponentActivity() {
     }
 
     private fun playRelative(delta: Int) {
+        if (preferredKind == "file") return
         val next = episodeAt + delta
         if (next !in TvPlaySession.episodes.indices) return
         playIndex(next)
@@ -345,7 +347,7 @@ class TvPlayerActivity : ComponentActivity() {
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
-        exo.setMediaItem(mediaItem(manifest.url, manifest.kind == WatchKind.Hls, episode.subtitles))
+        exo.setMediaItem(mediaItem(manifest.url, if (manifest.kind == WatchKind.Hls) "hls" else "dash", episode.subtitles))
         exo.playWhenReady = true
         exo.prepare()
         chrome?.onMediaChanged(qualityLabel(heightCap, manifest.codec.name), episode.audioLabel(audioIndex))
@@ -404,18 +406,22 @@ class TvPlayerActivity : ComponentActivity() {
         video.translationY = (crop.height / 2f - centerY) / crop.height * video.height * scale
     }
 
-    private fun mediaItem(url: String, hls: Boolean, subtitles: List<WatchSubtitle>): MediaItem {
+    private fun mediaItem(url: String, kind: String, subtitles: List<WatchSubtitle>): MediaItem {
         val configs = subtitles.map { sub ->
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
                 .setMimeType(subtitleMime(sub.url))
                 .setLabel(sub.name.ifBlank { "Субтитры" })
                 .build()
         }
-        return MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setUri(Uri.parse(url))
-            .setMimeType(if (hls) MimeTypes.APPLICATION_M3U8 else MimeTypes.APPLICATION_MPD)
             .setSubtitleConfigurations(configs)
-            .build()
+        when (kind) {
+            "hls" -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            "file" -> Unit
+            else -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
+        return builder.build()
     }
 
     private fun subtitleMime(url: String): String {
@@ -446,12 +452,13 @@ class TvPlayerActivity : ComponentActivity() {
         cues.setBottomPaddingFraction(0.22f)
     }
 
-    private fun buildPlayer(height: Int): ExoPlayer {
+    private fun buildPlayer(height: Int, kind: String): ExoPlayer {
+        val slow = kind == "file"
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(liftPlayerAgent())
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(10_000)
+            .setConnectTimeoutMs(if (slow) 15_000 else 10_000)
+            .setReadTimeoutMs(if (slow) 60_000 else 10_000)
         val cap = if (height > 0) height else Int.MAX_VALUE
         val selector = DefaultTrackSelector(this).apply {
             parameters = buildUponParameters()

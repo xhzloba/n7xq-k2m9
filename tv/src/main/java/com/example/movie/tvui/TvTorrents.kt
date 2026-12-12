@@ -6,6 +6,10 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.widget.ImageView
+import androidx.compose.ui.viewinterop.AndroidView
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,9 +84,9 @@ internal fun TvTorrentsPlate(
     TvPlateOpen()
     val container = LocalAppContainer.current
     val context = LocalContext.current
-    val copied = stringResource(R.string.tv_torrents_copied)
-    val unavailable = stringResource(R.string.tv_torrents_unavailable)
-    val chooserTitle = stringResource(R.string.tv_torrents_open)
+    val connecting = stringResource(R.string.tv_torrent_buffer)
+    val playFailed = stringResource(R.string.tv_torrent_play_failed)
+    val live by TvTorrentPlay.status.collectAsStateWithLifecycle()
     var loading by remember(movieId) { mutableStateOf(true) }
     var failed by remember(movieId) { mutableStateOf(false) }
     var items by remember(movieId) { mutableStateOf<List<TorrentOffer>>(emptyList()) }
@@ -167,13 +172,48 @@ internal fun TvTorrentsPlate(
             delay(32)
         }
     }
+    val installed = remember { context.torrentPlayers() }
+    val lumenIcon = remember { context.packageManager.getApplicationIcon(context.packageName) }
+    val lumenName = stringResource(R.string.app_name)
+    var chosen by remember(movieId) { mutableStateOf<TorrentOffer?>(null) }
+    val choiceFocus = remember(installed) { List(installed.size + 1) { FocusRequester() } }
+    LaunchedEffect(chosen?.id) {
+        if (chosen == null) return@LaunchedEffect
+        val first = choiceFocus.firstOrNull() ?: return@LaunchedEffect
+        repeat(8) {
+            if (runCatching { first.requestFocus() }.getOrNull() == true) return@LaunchedEffect
+            delay(24)
+        }
+    }
+    fun playHere(offer: TorrentOffer) {
+        scope.launch {
+            note = connecting
+            val url = TvTorrentPlay.open(context, offer.magnet)
+            if (url == null) {
+                note = playFailed
+                return@launch
+            }
+            context.startActivity(
+                Intent(context, TvPlayerActivity::class.java)
+                    .putExtra(TvPlayerActivity.EXTRA_URL, url)
+                    .putExtra(TvPlayerActivity.EXTRA_KIND, "file")
+                    .putExtra(TvPlayerActivity.EXTRA_TITLE, title)
+                    .putExtra(TvPlayerActivity.EXTRA_CODEC, "H264"),
+            )
+            TvTorrentPlay.status.value = ""
+            note = null
+        }
+    }
+    fun playIn(player: InstalledPlayer, offer: TorrentOffer) {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(offer.magnet)).apply {
+            component = ComponentName(player.packageName, player.activity)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(view) }.isFailure) note = playFailed
+    }
     fun activate(offer: TorrentOffer) {
         if (android.os.SystemClock.uptimeMillis() - born < 400L) return
-        note = when (context.openMagnet(offer.magnet, chooserTitle)) {
-            MagnetResult.Opened -> null
-            MagnetResult.Copied -> copied
-            MagnetResult.Failed -> unavailable
-        }
+        chosen = offer
     }
     Box(
         Modifier
@@ -232,7 +272,7 @@ internal fun TvTorrentsPlate(
                     lineHeight = 16.sp,
                 )
             }
-            val status = note
+            val status = live.ifBlank { note }
             if (status != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(text = status, color = SeedGreen, fontSize = 12.sp, lineHeight = 16.sp)
@@ -268,7 +308,44 @@ internal fun TvTorrentsPlate(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            if (parked) {
+            val offer = chosen
+            if (offer != null) {
+                Text(
+                    text = stringResource(R.string.tv_torrent_choose),
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    item(key = "lumen") {
+                        PlayerChoice(
+                            label = lumenName,
+                            icon = lumenIcon,
+                            requester = choiceFocus[0],
+                            onLeft = { chosen = null; focusList() },
+                            onUp = { },
+                            onDown = { choiceFocus.getOrNull(1)?.let { runCatching { it.requestFocus() } } },
+                            onOpen = { playHere(offer) },
+                        )
+                    }
+                    itemsIndexed(installed, key = { _, player -> player.packageName }) { index, player ->
+                        val at = index + 1
+                        PlayerChoice(
+                            label = player.label,
+                            icon = player.icon,
+                            requester = choiceFocus[at],
+                            onLeft = { chosen = null; focusList() },
+                            onUp = { runCatching { choiceFocus[at - 1].requestFocus() } },
+                            onDown = { choiceFocus.getOrNull(at + 1)?.let { runCatching { it.requestFocus() } } },
+                            onOpen = { playIn(player, offer) },
+                        )
+                    }
+                }
+            } else if (parked) {
                 Box(
                     Modifier
                         .weight(1f)
@@ -469,6 +546,100 @@ private fun TorrentRow(
             }
         }
     }
+}
+
+@Composable
+private fun PlayerChoice(
+    label: String,
+    icon: Drawable,
+    requester: FocusRequester,
+    onLeft: () -> Unit,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .focusRequester(requester)
+            .plateArrows(onLeft = onLeft, onUp = onUp, onDown = onDown)
+            .onPreviewKeyEvent { event ->
+                val open = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter
+                if (!open) return@onPreviewKeyEvent false
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                val native = event.nativeKeyEvent
+                if (native.repeatCount > 0 || native.isLongPress) return@onPreviewKeyEvent true
+                onOpen()
+                true
+            }
+            .onFocusChanged { focused = it.isFocused }
+            .lockFocus()
+            .border(2.dp, if (focused) Color.White else Color.Transparent, shape)
+            .clip(shape)
+            .background(if (focused) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onOpen,
+            )
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AndroidView(
+            modifier = Modifier.size(28.dp),
+            factory = { viewContext ->
+                ImageView(viewContext).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            },
+            update = { it.setImageDrawable(icon) },
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = label,
+            color = if (focused) Color.White else Color.White.copy(alpha = 0.84f),
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private class InstalledPlayer(
+    val label: String,
+    val icon: Drawable,
+    val packageName: String,
+    val activity: String,
+)
+
+private fun android.content.Context.torrentPlayers(): List<InstalledPlayer> {
+    val probe = Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"),
+    )
+    val found = if (Build.VERSION.SDK_INT >= 33) {
+        packageManager.queryIntentActivities(
+            probe,
+            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
+        )
+    } else {
+        @Suppress("DEPRECATION")
+        packageManager.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+    }
+    return found.map { info ->
+        InstalledPlayer(
+            label = info.loadLabel(packageManager).toString(),
+            icon = info.loadIcon(packageManager),
+            packageName = info.activityInfo.packageName,
+            activity = info.activityInfo.name,
+        )
+    }.filter { it.packageName != packageName }
+        .distinctBy { it.packageName }
+        .sortedBy { it.label.lowercase() }
 }
 
 internal fun Modifier.plateArrows(

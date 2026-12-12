@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.file.RelativePath
 
 plugins {
     alias(libs.plugins.android.application)
@@ -24,8 +25,8 @@ android {
         applicationId = "com.example.movie.tv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 36
-        versionName = "1.2.1"
+        versionCode = 37
+        versionName = "1.2.2"
 
         buildConfigField("String", "VOKINO_BASE_URL", "\"https://api.vokino.pro/\"")
         buildConfigField("String", "VOKINO_TOKEN", "\"${vokinoToken.replace("\"", "\\\"")}\"")
@@ -57,6 +58,7 @@ android {
         java.srcDir("../app/src/main/java")
         res.srcDir("../app/src/main/res")
         assets.srcDir("../app/src/main/assets")
+        jniLibs.srcDir(layout.buildDirectory.dir("libtorrent-jni"))
     }
 }
 
@@ -85,6 +87,35 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer.dash)
     implementation(libs.androidx.media3.database)
     implementation(libs.androidx.media3.ui)
+    implementation(libs.libtorrent4j)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+
+val ltNative = configurations.create("ltNative") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
+dependencies {
+    add("ltNative", "org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39")
+    add("ltNative", "org.libtorrent4j:libtorrent4j-android-arm:2.1.0-39")
+}
+
+val extractLibtorrentJni = tasks.register<Copy>("extractLibtorrentJni") {
+    from(provider { ltNative.resolve().map { zipTree(it) } })
+    include("lib/**/*.so")
+    eachFile {
+        val segs = relativePath.segments
+        if (segs.size >= 3 && segs[0] == "lib") {
+            relativePath = RelativePath(true, segs[1], segs[2])
+        }
+    }
+    includeEmptyDirs = false
+    into(layout.buildDirectory.dir("libtorrent-jni"))
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(extractLibtorrentJni)
 }
